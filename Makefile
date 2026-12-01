@@ -35,7 +35,7 @@ build:
 test:
 	cargo test --workspace
 
-## Before pushing a branch to the staging mirror. On the dev box:
+## Optional pre-flight before a big push (release.yml runs the same checks). On the dev box:
 ##   ssh localtest 'cd <repo> && make release-check'
 release-check:
 	scripts/release-check.sh

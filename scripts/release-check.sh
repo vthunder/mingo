@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# The fast local equivalent of .github/workflows/release-candidate.yml: run it
-# before pushing a branch to the staging mirror. It does not qualify a
-# submission (the mirror's check runs do, sandmill-infra/ip-approval/PLAN.md);
-# it catches what they would catch, sooner. Runs every step, prints one line
+# The fast local equivalent of .github/workflows/release-candidate.yml, an
+# optional pre-flight before pushing to main (release.yml runs the real
+# checks and gates the deploy); it catches what they would catch, sooner. Runs every step, prints one line
 # per step, and exits non-zero if any step failed or the tree was left dirty.
 #
 #   scripts/release-check.sh            # from anywhere in the repo, clean tree

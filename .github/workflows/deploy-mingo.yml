@@ -13,16 +13,11 @@
 # cargo layers all hit cache; the SPA is the last runtime layer).
 name: Deploy mingo
 
+# Runs from release.yml after every release-candidate check passed on the
+# pushed commit, when this app's files changed. workflow_dispatch deploys
+# by hand without the checks (escape hatch).
 on:
-  push:
-    branches: [main]
-    paths:
-      - "mingo-idp/**"
-      - "mingo-web/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "deploy/mingo/**"
-      - ".github/workflows/deploy-mingo.yml"
+  workflow_call: {}
   workflow_dispatch: {}
 
 concurrency:
@@ -38,8 +33,7 @@ env:
 
 jobs:
   build-and-deploy:
-    # Only the canonical repo deploys; the public staging mirror
-    # (vthunder/mingo-staging) carries this file but must never release.
+    # Only the canonical repo deploys (forks run this file too).
     if: github.repository == 'vthunder/mingo'
     runs-on: ubuntu-latest
     steps:
