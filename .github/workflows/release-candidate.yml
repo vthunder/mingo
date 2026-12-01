@@ -27,7 +27,7 @@ env:
 jobs:
   rust:
     name: rc / rust
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # ubuntu-latest is 26.04: its sudo-rs lacks --preserve-env (ci-offline sandbox)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Exactly the rustc both Dockerfiles' pinned image carries; checked below.
@@ -63,7 +63,7 @@ jobs:
 
   audit:
     name: rc / audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # ubuntu-latest is 26.04: its sudo-rs lacks --preserve-env (ci-offline sandbox)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,7 +93,7 @@ jobs:
   # a missing COPY, or a startup refusal fails here instead of at deploy.
   image:
     name: rc / image ${{ matrix.app }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # ubuntu-latest is 26.04: its sudo-rs lacks --preserve-env (ci-offline sandbox)
     timeout-minutes: 90
     strategy:
       fail-fast: false
