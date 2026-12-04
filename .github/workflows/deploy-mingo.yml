@@ -61,14 +61,27 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Join the tailnet (the host's SSH is not reachable from the internet)
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          # 1.106 is the first release whose WireGuard handshakes include ML-KEM-768.
+          version: 1.106.3
+          ping: ${{ vars.DOKKU_HOST }}
       - name: Deploy to dokku (pull + run the image)
+        env:
+          DOKKU_HOST: ${{ vars.DOKKU_HOST }}
+          DOKKU_KNOWN_HOSTS: ${{ vars.DOKKU_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           install -m 600 /dev/stdin ~/.ssh/id_deploy <<< "${{ secrets.DOKKU_SSH_KEY }}"
-          ssh-keyscan -H sandmill.org >> ~/.ssh/known_hosts 2>/dev/null
+          # The host key is pinned (repo variable), and only its RSA key is accepted.
+          echo "$DOKKU_KNOWN_HOSTS" > ~/.ssh/known_hosts
           # `git:from-image` exits 1 on an unchanged image digest — a re-run of an
           # already-released sha is a no-op, not a failure.
-          out=$(ssh -i ~/.ssh/id_deploy dokku@sandmill.org \
+          out=$(ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=rsa-sha2-512 "dokku@$DOKKU_HOST" \
             git:from-image mingo "${IMAGE}:${{ github.sha }}" 2>&1) \
             || { echo "$out" | grep -q "No changes detected" \
                  && echo "no-op: image digest unchanged (already deployed)" \
