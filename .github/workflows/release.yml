@@ -56,7 +56,7 @@ jobs:
             if [ "$files" = ALL ] || grep -qE "$2" <<<"$files"; then v=true; else v=false; fi
             echo "$1=$v" | tee -a "$GITHUB_OUTPUT"
           }
-          app daemon           '^(deploy/sbo\-daemon/)'
+          app daemon           '^(deploy/sbo\-daemon/|\.github/workflows/deploy\-daemon\.yml$)'
           app mingo            '^(mingo\-idp/|mingo\-web/|Cargo\.toml$|Cargo\.lock$|deploy/mingo/|\.github/workflows/deploy\-mingo\.yml$)'
 
   checks:
