@@ -33,3 +33,7 @@ browserid-agent = { git = "https://github.com/vthunder/browserid-ng", rev = "1a3
 chrono = { version = "0.4", features = ["serde"] }
 # The agent SDK is async; the login/whoami/post commands drive it on a local runtime.
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[dev-dependencies]
+# Offline DNSSEC fixtures, for building a provable genesis in tests.
+sbo-core = { workspace = true, features = ["dnssec-fixtures"] }

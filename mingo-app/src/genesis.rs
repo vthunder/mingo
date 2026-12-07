@@ -161,6 +161,16 @@ pub fn community_policy_open(
     )
 }
 
+/// Re-issue a sys-signed message with `Owner: sys`. Past the genesis prefix
+/// the ordinary rules apply, and a write that names no owner is unattributed
+/// and dropped (there is no signer-key fallback).
+fn owned_by_sys(sys_signing_key: &SigningKey, wire_bytes: &[u8]) -> Vec<u8> {
+    let mut msg = wire::parse(wire_bytes).expect("a message this module built");
+    msg.owner = Some(Id::new("sys").unwrap());
+    msg.sign(sys_signing_key);
+    wire::serialize(&msg)
+}
+
 /// A starter community in the Mingo aggregated genesis.
 pub struct MingoCommunity<'a> {
     /// URL-safe community id (the `/communities/<id>/` segment), e.g. `cooks`.
@@ -175,16 +185,22 @@ pub struct MingoCommunity<'a> {
 
 /// Build the **Mingo aggregated genesis** as one atomic batch (Community Spec
 /// §Granularity — several communities in one repository, one genesis, one root
-/// policy). Emitted in dependency order so every write before the **hub root
-/// policy** is admitted in genesis mode (the daemon allows posts until
-/// `/sys/policies/root` exists):
+/// policy).
 ///
-/// 1. domain object (`/sys/domains/<domain>`, self-signed by the domain key)
-/// 2. domain-certified `sys` identity (`/sys/names/sys`)
-/// 3. pinned broker list (`/sys/trust/brokers`) — the on-chain attribution anchor
-/// 4. per community: `community.v1`, the community's open-membership `policy.v2`,
-///    and a `collection.v1` for `spaces/general/_config`
-/// 5. the **hub root policy** (`/sys/policies/root`) — written last
+/// The first four messages are the genesis prefix, in the order the Genesis
+/// Specification fixes; the daemon refuses any other:
+///
+/// 1. the domain's DNSSEC evidence (`/sys/dnssec/<domain>`)
+/// 2. domain object (`/sys/domains/<domain>`, self-signed by the domain key)
+/// 3. domain-certified `sys` identity (`/sys/names/sys`)
+/// 4. the **hub root policy** (`/sys/policies/root`)
+///
+/// The rest are ordinary writes, judged by that policy:
+///
+/// 5. the checkpoint authority's name, the pinned broker list and the DNSSEC
+///    anchors (`/sys/trust/*`)
+/// 6. per community: `community.v1`, a `collection.v1` for
+///    `spaces/general/_config`, then the community's `policy.v2`
 ///
 /// The hub root policy is the repo-wide fallback (name claims, each user's own
 /// namespace). Each community's policy lives at its **root**
@@ -320,93 +336,10 @@ pub fn mingo_genesis(
     sys_msg.sign(sys_signing_key);
     batch.extend(wire::serialize(&sys_msg));
 
-    // 2b. Key-rooted checkpoint authority identity (`/sys/names/sys-checkpointer`),
-    // self-signed by the checkpoint key. Named under the reserved `sys-` namespace
-    // (the IdP refuses to issue `sys-*` handles) so it can never be impersonated via
-    // the email onramp. The root policy grants it `create` (only, never `update` —
-    // checkpoints are write-once) on `/sys/checkpoints/**`, so the daemon can publish
-    // `checkpoint.v1` roots signed by this dedicated key without ever holding the
-    // `sys` key (State Commitment §Checkpoint authority).
-    let checkpoint_public_key = checkpoint_signing_key.public_key();
-    let ckpt_jwt = sbo_core::jwt::create_self_signed_identity(
-        checkpoint_signing_key,
-        "sys-checkpointer",
-        None,
-    )
-    .expect("sys-checkpointer JWT creation should not fail");
-    let ckpt_bytes = ckpt_jwt.as_bytes().to_vec();
-    let ckpt_hash = ContentHash::sha256(&ckpt_bytes);
-    let mut ckpt_msg = Message {
-        action: Action::Post,
-        path: Path::parse("/sys/names/").unwrap(),
-        id: Id::new("sys-checkpointer").unwrap(),
-        object_type: ObjectType::Object,
-        signing_key: checkpoint_public_key,
-        signature: Signature::unsigned(),
-        content_type: Some("application/jwt".to_string()),
-        content_hash: Some(ckpt_hash),
-        payload: Some(ckpt_bytes),
-        owner: None,
-        creator: None,
-        content_encoding: None,
-        content_schema: Some("identity.v1".to_string()),
-        policy_ref: None,
-        related: None,
-        hlc: None,
-        prev: None,
-        auth_cert: None,
-        auth_evidence: None,
-        auth_warrant: None, extra_headers: Vec::new(),
-    };
-    ckpt_msg.sign(checkpoint_signing_key);
-    batch.extend(wire::serialize(&ckpt_msg));
-
-    // 3. Pinned broker list (on-chain attribution trust anchor).
-    batch.extend(set_trust_brokers(sys_signing_key, &[broker]));
-
-    // 3b. The DNSSEC anchors of protocol v2: the algorithm bar a real chain
-    // must meet, and the attester keys accepted below it. Both in force from
-    // the start of the repository.
-    batch.extend(sbo_core::presets::set_trust_dnssec_bar(
-        sys_signing_key,
-        sbo_core::attribution::PROTOCOL_BAR,
-        0,
-    ));
-    if !attester_keys.is_empty() {
-        batch.extend(
-            sbo_core::presets::set_trust_attester(sys_signing_key, attester_keys, 0)
-                .expect("attester keys are mldsa44"),
-        );
-    }
-
-    // 4. Per-community descriptor + policy + general-space collection config.
-    for c in communities {
-        // The descriptor's policy pointer names the same object the daemon's
-        // ancestor-walk resolves: the community-root policy (ID: root).
-        let policy_path = format!("/communities/{}/", c.id);
-        batch.extend(community(
-            sys_signing_key,
-            c.id,
-            c.name,
-            c.issuer,
-            &policy_path,
-            Some(c.description),
-            true,
-            created_at,
-        ));
-        batch.extend(community_policy_open(sys_signing_key, c.id, c.issuer));
-        let general = format!("/communities/{}/spaces/general/", c.id);
-        batch.extend(collection_config(
-            sys_signing_key,
-            &general,
-            true,
-            Some(5),
-            Some(24 * 60 * 60),
-            Some("post.v1"),
-        ));
-    }
-
-    // 5. Hub root policy (written LAST so all prior writes pass in genesis mode).
+    // 3. Hub root policy. It closes the genesis prefix: the Genesis
+    // Specification fixes the order (evidence, domain, sys, root policy) and
+    // the daemon refuses any other. Everything after it is an ordinary write
+    // by sys, admitted by this policy's admin grant.
     // The self-authorizing /sys/dnssec/** grant+restriction are the shared sbo
     // fragment, kept in lockstep with the daemon's `dnssec_proof` predicate.
     let (dnssec_grant, dnssec_restriction) = sbo_core::presets::dnssec_self_auth_policy_entries();
@@ -484,6 +417,86 @@ pub fn mingo_genesis(
     };
     policy_msg.sign(sys_signing_key);
     batch.extend(wire::serialize(&policy_msg));
+
+    // 2b. Key-rooted checkpoint authority identity (`/sys/names/sys-checkpointer`),
+    // self-signed by the checkpoint key. Named under the reserved `sys-` namespace
+    // (the IdP refuses to issue `sys-*` handles) so it can never be impersonated via
+    // the email onramp. The root policy grants it `create` (only, never `update` —
+    // checkpoints are write-once) on `/sys/checkpoints/**`, so the daemon can publish
+    // `checkpoint.v1` roots signed by this dedicated key without ever holding the
+    // `sys` key (State Commitment §Checkpoint authority).
+    let checkpoint_public_key = checkpoint_signing_key.public_key();
+    let ckpt_jwt = sbo_core::jwt::create_self_signed_identity(
+        checkpoint_signing_key,
+        "sys-checkpointer",
+        None,
+    )
+    .expect("sys-checkpointer JWT creation should not fail");
+    let ckpt_bytes = ckpt_jwt.as_bytes().to_vec();
+    let ckpt_hash = ContentHash::sha256(&ckpt_bytes);
+    let mut ckpt_msg = Message {
+        action: Action::Post,
+        path: Path::parse("/sys/names/").unwrap(),
+        id: Id::new("sys-checkpointer").unwrap(),
+        object_type: ObjectType::Object,
+        signing_key: checkpoint_public_key,
+        signature: Signature::unsigned(),
+        content_type: Some("application/jwt".to_string()),
+        content_hash: Some(ckpt_hash),
+        payload: Some(ckpt_bytes),
+        owner: None,
+        creator: None,
+        content_encoding: None,
+        content_schema: Some("identity.v1".to_string()),
+        policy_ref: None,
+        related: None,
+        hlc: None,
+        prev: None,
+        auth_cert: None,
+        auth_evidence: None,
+        auth_warrant: None, extra_headers: Vec::new(),
+    };
+    ckpt_msg.sign(checkpoint_signing_key);
+    batch.extend(wire::serialize(&ckpt_msg));
+
+    // 4. Pinned broker list (on-chain attribution trust anchor).
+    batch.extend(set_trust_brokers(sys_signing_key, &[broker]));
+
+    // 4b. The DNSSEC anchors of protocol v2: the algorithm bar a real chain
+    // must meet, and the attester keys accepted below it. Both in force from
+    // the start of the repository.
+    batch.extend(sbo_core::presets::set_trust_dnssec_bar(
+        sys_signing_key,
+        sbo_core::attribution::PROTOCOL_BAR,
+        0,
+    ));
+    if !attester_keys.is_empty() {
+        batch.extend(
+            sbo_core::presets::set_trust_attester(sys_signing_key, attester_keys, 0)
+                .expect("attester keys are mldsa44"),
+        );
+    }
+
+    // 5. Per community: descriptor, the general space's collection config,
+    // then the community policy. The policy goes LAST: once it exists it
+    // governs `spaces/**` and grants `create` there to members only, so a
+    // space config written after it is refused (create_community.rs has the
+    // same order for the same reason).
+    for c in communities {
+        // The descriptor's policy pointer names the same object the daemon's
+        // ancestor-walk resolves: the community-root policy (ID: root).
+        let policy_path = format!("/communities/{}/", c.id);
+        batch.extend(owned_by_sys(
+            sys_signing_key,
+            &community(sys_signing_key, c.id, c.name, c.issuer, &policy_path, Some(c.description), true, created_at),
+        ));
+        let general = format!("/communities/{}/spaces/general/", c.id);
+        batch.extend(owned_by_sys(
+            sys_signing_key,
+            &collection_config(sys_signing_key, &general, true, Some(5), Some(24 * 60 * 60), Some("post.v1")),
+        ));
+        batch.extend(owned_by_sys(sys_signing_key, &community_policy_open(sys_signing_key, c.id, c.issuer)));
+    }
 
     batch
 }
@@ -641,7 +654,7 @@ mod tests {
     }
 
     #[test]
-    fn mingo_genesis_emits_ordered_batch_with_root_policy_last() {
+    fn mingo_genesis_emits_ordered_batch_with_root_policy_closing_the_prefix() {
         let domain_key = SigningKey::generate();
         let sys_key = SigningKey::generate();
         let communities = [
@@ -686,18 +699,16 @@ mod tests {
         // 1 domain + 1 sys + 1 checkpointer + 2 trust (brokers, the bar; no
         // attester key given) + 3 communities * 3 + 1 root policy = 15.
         assert_eq!(msgs.len(), 15);
-        // The hub root policy is the final write (genesis-mode ordering).
-        let last = msgs.last().unwrap();
-        assert_eq!(last.path.to_string(), "/sys/policies/");
-        assert_eq!(last.id.as_str(), "root");
-        assert_eq!(last.content_schema.as_deref(), Some("policy.v2"));
-        // No other root policy precedes it.
-        assert!(
-            !msgs[..msgs.len() - 1]
-                .iter()
-                .any(|m| m.path.to_string() == "/sys/policies/" && m.id.as_str() == "root"),
-            "root policy must be written exactly once, last"
-        );
+        // Plain Mode B (no evidence): domain, sys, then the root policy,
+        // written exactly once.
+        let at: Vec<usize> = msgs
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.path.to_string() == "/sys/policies/" && m.id.as_str() == "root")
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(at, vec![2]);
+        assert_eq!(msgs[2].content_schema.as_deref(), Some("policy.v2"));
     }
 
     #[test]
@@ -765,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn genesis_pins_the_bar_and_the_attester_before_the_root_policy() {
+    fn genesis_pins_the_bar_and_the_attester() {
         use sbo_core::attribution::TrustAnchors;
         let (domain_key, sys_key, ckpt_key) = (SigningKey::generate(), SigningKey::generate(), SigningKey::generate());
         let attester = browserid_core::KeyPair::generate().public_key();
@@ -777,7 +788,8 @@ mod tests {
         let at = |id: &str| msgs.iter().position(|m| m.path.to_string() == "/sys/trust/" && m.id.as_str() == id);
         let policy = msgs.iter().position(|m| m.path.to_string() == "/sys/policies/" && m.id.as_str() == "root").unwrap();
         let (bar, att) = (at("dnssec-bar").expect("bar pinned"), at("attester").expect("attester pinned"));
-        assert!(bar < policy && att < policy);
+        // Ordinary sys writes, after the policy that admits them.
+        assert!(policy < bar && policy < att);
         let bar = TrustAnchors::parse_bar(msgs[bar].payload.as_ref().unwrap()).unwrap();
         assert_eq!(bar[0].algorithms, vec![18]);
         let keys = TrustAnchors::parse_attester(msgs[att].payload.as_ref().unwrap()).unwrap();
@@ -786,5 +798,61 @@ mod tests {
         let msgs = build(&[]);
         assert!(msgs.iter().any(|m| m.id.as_str() == "dnssec-bar"));
         assert!(!msgs.iter().any(|m| m.id.as_str() == "attester"));
+    }
+
+    /// A self-certifying genesis for `domain`, proved by a synthetic attester.
+    fn rehearsal_genesis(domain: &str, now: i64) -> (Vec<u8>, sbo_core::dnssec_fixture::SyntheticRoot, SigningKey) {
+        use sbo_core::dnssec_fixture::{browserid_txt_for_sbo_key, SyntheticRoot};
+        let attester = SyntheticRoot::generate();
+        let (domain_key, sys_key, ckpt_key) = (SigningKey::generate(), SigningKey::generate(), SigningKey::generate());
+        let record = browserid_txt_for_sbo_key(&domain_key.public_key());
+        let proof = attester.attester_evidence(domain, &record, now - 3600, now + 6 * 86400);
+        let issuer = format!("cooks@{domain}");
+        let communities = [MingoCommunity { id: "cooks", name: "Cooks", description: "Home cooks.", issuer: &issuer }];
+        let batch = mingo_genesis(
+            &domain_key, &sys_key, &ckpt_key, domain, "broker.example.com", &communities, Some(now),
+            Some(&proof), &[attester.attester_key()],
+        );
+        (batch, attester, sys_key)
+    }
+
+    /// The batch is a genesis the daemon accepts: the strict validator takes
+    /// the four-message prefix, and every later sys write names `Owner: sys`
+    /// (an unowned write is dropped as unattributed). The old order, root
+    /// policy last, was refused outright; found on an sbo local chain.
+    #[test]
+    fn the_built_batch_is_a_valid_mode_b_genesis() {
+        let now = 1_800_000_000;
+        let (batch, attester, sys_key) = rehearsal_genesis("mingo.example.com", now);
+        let msgs = wire::parse_batch(&batch).unwrap();
+        let anchors = sbo_core::attribution::TrustAnchors::default().with_a_priori(&[attester.attester_key()]);
+        let info = sbo_core::Genesis::validate_at(&msgs, Some(now), &anchors).expect("a valid genesis");
+        assert_eq!(info.prefix_len, 4);
+        assert_eq!(info.sys_key, sys_key.public_key());
+        for m in &msgs[info.prefix_len..] {
+            let name = format!("{}{}", m.path, m.id.as_str());
+            if name == "/sys/names/sys-checkpointer" {
+                continue; // a self-signed name claim
+            }
+            assert_eq!(m.owner.as_ref().map(|o| o.as_str()), Some("sys"), "{name}");
+        }
+        // The space config precedes the community policy that would refuse it.
+        let pos = |path: &str, id: &str| msgs.iter().position(|m| m.path.to_string() == path && m.id.as_str() == id).unwrap();
+        assert!(pos("/communities/cooks/spaces/general/", sbo_core::schema::COLLECTION_CONFIG_ID) < pos("/communities/cooks/", "root"));
+    }
+
+    /// Writes a rehearsal genesis and the attester key that proves it, for a
+    /// run against a real daemon on an sbo local chain:
+    ///
+    ///   MINGO_REHEARSAL_DIR=/tmp/x cargo test -p mingo-app rehearsal_files -- --ignored
+    ///   BROWSERID_ATTESTER_KEYS=$(cat /tmp/x/attester.key) sbo-daemon ...
+    #[test]
+    #[ignore = "writes files for a hand-run rehearsal; needs MINGO_REHEARSAL_DIR"]
+    fn rehearsal_files() {
+        let dir = std::path::PathBuf::from(std::env::var("MINGO_REHEARSAL_DIR").expect("MINGO_REHEARSAL_DIR"));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let (batch, attester, _) = rehearsal_genesis("mingo.example.com", now);
+        std::fs::write(dir.join("genesis.wire"), batch).unwrap();
+        std::fs::write(dir.join("attester.key"), attester.attester_key().to_string()).unwrap();
     }
 }
