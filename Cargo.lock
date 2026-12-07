@@ -2017,7 +2017,7 @@ checksum = "28d3b2b1366ec20994f1fd18c3c594f05c5dd4bc44d8bb0c1c632c8d6829481f"
 [[package]]
 name = "sbo-core"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/sbo?rev=91527dcca22b99c918d8bcc2e714e86fe8a514d1#91527dcca22b99c918d8bcc2e714e86fe8a514d1"
+source = "git+https://github.com/vthunder/sbo?rev=e98e429c9651e1f0c48300eabae7fa4e45eec87e#e98e429c9651e1f0c48300eabae7fa4e45eec87e"
 dependencies = [
  "base64",
  "browserid-core",
@@ -2040,7 +2040,7 @@ dependencies = [
 [[package]]
 name = "sbo-crypto"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/sbo?rev=91527dcca22b99c918d8bcc2e714e86fe8a514d1#91527dcca22b99c918d8bcc2e714e86fe8a514d1"
+source = "git+https://github.com/vthunder/sbo?rev=e98e429c9651e1f0c48300eabae7fa4e45eec87e#e98e429c9651e1f0c48300eabae7fa4e45eec87e"
 dependencies = [
  "hex",
  "serde",
@@ -2050,7 +2050,7 @@ dependencies = [
 [[package]]
 name = "sbo-types"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/sbo?rev=91527dcca22b99c918d8bcc2e714e86fe8a514d1#91527dcca22b99c918d8bcc2e714e86fe8a514d1"
+source = "git+https://github.com/vthunder/sbo?rev=e98e429c9651e1f0c48300eabae7fa4e45eec87e#e98e429c9651e1f0c48300eabae7fa4e45eec87e"
 dependencies = [
  "serde",
 ]
