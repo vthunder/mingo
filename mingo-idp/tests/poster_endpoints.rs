@@ -29,6 +29,7 @@ fn test_config(domain: String, broker_domain: String) -> Config {
         poster_key_file: PathBuf::from("/nonexistent"),
         sbo_db_audience: AUDIENCE.into(),
         daemon_url: "http://127.0.0.1:0".into(),
+        daemon_token: None,
         db_path: PathBuf::from("/nonexistent"),
         static_dir: PathBuf::from("/nonexistent"),
         spa_dir: PathBuf::from("/nonexistent"),

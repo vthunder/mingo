@@ -175,16 +175,22 @@ async fn post_json_raw(
 }
 
 /// POST raw SBO wire bytes to the daemon's `/v1/submit`.
-async fn submit_wire(daemon_url: String, wire: Vec<u8>) -> Result<serde_json::Value, AppError> {
+async fn submit_wire(
+    daemon_url: String,
+    daemon_token: Option<String>,
+    wire: Vec<u8>,
+) -> Result<serde_json::Value, AppError> {
     let url = format!("{daemon_url}/v1/submit");
     tokio::task::spawn_blocking(move || {
         let client = reqwest::blocking::Client::builder()
             .timeout(StdDuration::from_secs(30))
             .build()
             .map_err(|e| AppError::Internal(format!("http client: {e}")))?;
-        let resp = client
-            .post(&url)
-            .header("content-type", "application/octet-stream")
+        let mut req = client.post(&url).header("content-type", "application/octet-stream");
+        if let Some(token) = &daemon_token {
+            req = req.bearer_auth(token);
+        }
+        let resp = req
             .body(wire)
             .send()
             .map_err(|e| AppError::Internal(format!("daemon submit: {e}")))?;
@@ -557,7 +563,7 @@ pub async fn submit(
     msg.sign(&key);
     let wire_bytes = wire::serialize(&msg);
 
-    let result = match submit_wire(st.config.daemon_url.clone(), wire_bytes).await {
+    let result = match submit_wire(st.config.daemon_url.clone(), st.config.daemon_token.clone(), wire_bytes).await {
         Ok(v) => v,
         Err(e) => {
             // The daemon now checks all three revocation refs fail-closed at

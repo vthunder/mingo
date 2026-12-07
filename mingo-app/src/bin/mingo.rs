@@ -499,7 +499,7 @@ fn main() -> Result<()> {
             let key_file = serde_json::json!({
                 "secret_key": hex::encode(checkpoint_signing_key.to_bytes()),
             });
-            std::fs::write(&checkpoint_key_out, serde_json::to_vec_pretty(&key_file)?)
+            write_private(&checkpoint_key_out, &serde_json::to_vec_pretty(&key_file)?)
                 .with_context(|| format!("writing {checkpoint_key_out}"))?;
 
             println!(
