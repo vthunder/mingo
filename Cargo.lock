@@ -205,6 +205,7 @@ dependencies = [
 [[package]]
 name = "browserid-agent"
 version = "0.1.0"
+source = "git+https://github.com/vthunder/browserid-ng?rev=1a309f9dc8ae2c5148d50bb1860e713278075df9#1a309f9dc8ae2c5148d50bb1860e713278075df9"
 dependencies = [
  "base64",
  "browserid-core",
@@ -220,6 +221,7 @@ dependencies = [
 [[package]]
 name = "browserid-core"
 version = "0.1.0"
+source = "git+https://github.com/vthunder/browserid-ng?rev=1a309f9dc8ae2c5148d50bb1860e713278075df9#1a309f9dc8ae2c5148d50bb1860e713278075df9"
 dependencies = [
  "base64",
  "chrono",
@@ -238,6 +240,7 @@ dependencies = [
 [[package]]
 name = "browserid-dnssec"
 version = "0.1.0"
+source = "git+https://github.com/vthunder/browserid-ng?rev=1a309f9dc8ae2c5148d50bb1860e713278075df9#1a309f9dc8ae2c5148d50bb1860e713278075df9"
 dependencies = [
  "browserid-core",
  "dnssec-prover",
@@ -254,6 +257,7 @@ dependencies = [
 [[package]]
 name = "browserid-rp"
 version = "0.1.0"
+source = "git+https://github.com/vthunder/browserid-ng?rev=1a309f9dc8ae2c5148d50bb1860e713278075df9#1a309f9dc8ae2c5148d50bb1860e713278075df9"
 dependencies = [
  "base64",
  "browserid-core",
@@ -270,6 +274,7 @@ dependencies = [
 [[package]]
 name = "browserid-verifier"
 version = "0.1.0"
+source = "git+https://github.com/vthunder/browserid-ng?rev=1a309f9dc8ae2c5148d50bb1860e713278075df9#1a309f9dc8ae2c5148d50bb1860e713278075df9"
 dependencies = [
  "browserid-core",
  "browserid-dnssec",
@@ -2012,6 +2017,7 @@ checksum = "28d3b2b1366ec20994f1fd18c3c594f05c5dd4bc44d8bb0c1c632c8d6829481f"
 [[package]]
 name = "sbo-core"
 version = "0.1.0"
+source = "git+https://github.com/vthunder/sbo?rev=91527dcca22b99c918d8bcc2e714e86fe8a514d1#91527dcca22b99c918d8bcc2e714e86fe8a514d1"
 dependencies = [
  "base64",
  "browserid-core",
@@ -2034,6 +2040,7 @@ dependencies = [
 [[package]]
 name = "sbo-crypto"
 version = "0.1.0"
+source = "git+https://github.com/vthunder/sbo?rev=91527dcca22b99c918d8bcc2e714e86fe8a514d1#91527dcca22b99c918d8bcc2e714e86fe8a514d1"
 dependencies = [
  "hex",
  "serde",
@@ -2043,6 +2050,7 @@ dependencies = [
 [[package]]
 name = "sbo-types"
 version = "0.1.0"
+source = "git+https://github.com/vthunder/sbo?rev=91527dcca22b99c918d8bcc2e714e86fe8a514d1#91527dcca22b99c918d8bcc2e714e86fe8a514d1"
 dependencies = [
  "serde",
 ]

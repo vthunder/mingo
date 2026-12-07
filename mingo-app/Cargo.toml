@@ -25,11 +25,11 @@ reqwest = { version = "0.12", features = ["json", "blocking"] }
 base64 = "0.22"
 # Agent-flavored seed writes: warrants signed by persona identity keys, agent
 # certs parsed for sanity (same pinned rev as mingo-idp).
-browserid-core = { path = "../../browserid-ng/browserid-core" }
+browserid-core = { git = "https://github.com/vthunder/browserid-ng", rev = "1a309f9dc8ae2c5148d50bb1860e713278075df9" }
 # CLI auth (mingo login): reuse the headless device-code/provision/warrant SDK
 # rather than reimplementing the flow (bean browserid-ng-wmgb). Same git rev as
 # browserid-core so the shared browserid-core types unify.
-browserid-agent = { path = "../../browserid-ng/browserid-agent" }
+browserid-agent = { git = "https://github.com/vthunder/browserid-ng", rev = "1a309f9dc8ae2c5148d50bb1860e713278075df9" }
 chrono = { version = "0.4", features = ["serde"] }
 # The agent SDK is async; the login/whoami/post commands drive it on a local runtime.
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }

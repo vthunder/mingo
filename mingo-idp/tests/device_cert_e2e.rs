@@ -145,10 +145,7 @@ async fn device_cert_issuance_and_headless_mint_and_present() {
 
     // 2. Headless mint via the DeviceAgent SDK.
     let credential = DeviceCredential {
-        device_key: base64::Engine::encode(
-            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-            device_kp.secret_bytes(),
-        ),
+        device_key: browserid_agent::stored_key(&device_kp),
         agent_device_cert: device_cert.encoded().to_string(),
         idp: idp.base.clone(),
         access_mint: None,
