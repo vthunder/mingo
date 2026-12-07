@@ -27,7 +27,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{anyhow, bail, Context, Result};
-use base64::Engine as _;
 use serde::Deserialize;
 
 use browserid_core::KeyPair;
@@ -782,7 +781,7 @@ pub fn assemble_write(
         id: Id::new(id).map_err(|e| anyhow!("bad id '{id}': {e}"))?,
         object_type: ObjectType::Object,
         signing_key: signing_key.public_key(),
-        signature: Signature([0u8; 64]), // overwritten by sign()
+        signature: Signature::unsigned(), // overwritten by sign()
         content_type: Some(content_type.to_string()),
         content_hash: Some(content_hash),
         payload: Some(payload),
@@ -799,24 +798,28 @@ pub fn assemble_write(
         auth_cert: auth_cert.map(str::to_string),
         auth_evidence: None,
         auth_warrant: auth_warrant.map(str::to_string),
+        extra_headers: Vec::new(),
     };
     msg.sign(signing_key);
     Ok(wire::serialize(&msg))
 }
 
 /// Load a signing key from a file in either format used around here:
-/// the keyring export `ed25519:<hex 32-byte seed>` (what
+/// the keyring export `mldsa44:<hex 32-byte seed>` (what
 /// `sbo key export` writes, e.g. `~/secure-backup/mingo-sys.key`) or the
 /// checkpoint-key JSON `{"secret_key": "<hex>"}`.
 pub fn load_signing_key_file(path: &str) -> Result<SigningKey> {
     let contents = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
     let trimmed = contents.trim();
-    let hex_seed = if let Some(rest) = trimmed.strip_prefix("ed25519:") {
+    if trimmed.starts_with("ed25519:") {
+        bail!("{path}: an Ed25519 key file; protocol v2 keys are `mldsa44:<hex seed>`");
+    }
+    let hex_seed = if let Some(rest) = trimmed.strip_prefix("mldsa44:") {
         rest.trim().to_string()
     } else {
         let v: serde_json::Value =
             serde_json::from_str(trimmed).with_context(|| {
-                format!("{path}: expected `ed25519:<hex>` or JSON {{\"secret_key\": <hex>}}")
+                format!("{path}: expected `mldsa44:<hex>` or JSON {{\"secret_key\": <hex>}}")
             })?;
         v.get("secret_key")
             .and_then(|s| s.as_str())
@@ -912,7 +915,7 @@ pub fn run(args: &SeedArgs) -> Result<()> {
     }
     println!();
     println!("Steps:");
-    println!("  1. DNSSEC freshness: GET {}/v1/dnssec?domain={domain} (+ key-rooted refresh write if stale)", args.daemon);
+    println!("  1. Issuer evidence for {domain}: refreshed by the daemon at submit");
     let mingo_personas = plan.personas.len() - plan.externals.len();
     println!(
         "  2. Provision {mingo_personas} mingo personas via {}/admin/provision (X-Admin-Token from ${})",
@@ -979,14 +982,6 @@ pub fn run(args: &SeedArgs) -> Result<()> {
 // ---- live execution -------------------------------------------------------
 
 #[derive(Deserialize)]
-struct DnssecResp {
-    #[serde(default)]
-    needs_refresh: bool,
-    #[serde(default)]
-    proof_b64: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct ProvisionResp {
     #[serde(default)]
     success: bool,
@@ -1003,7 +998,7 @@ pub struct Provisioned {
     pub cert: String,
 }
 
-fn execute(args: &SeedArgs, plan: &Plan, domain: &str, now_ms: i64) -> Result<()> {
+fn execute(args: &SeedArgs, plan: &Plan, domain: &str, _now_ms: i64) -> Result<()> {
     let admin_token = std::env::var(&args.admin_token_env).with_context(|| {
         format!(
             "--execute needs the IdP admin token in ${}",
@@ -1020,14 +1015,8 @@ fn execute(args: &SeedArgs, plan: &Plan, domain: &str, now_ms: i64) -> Result<()
         .build()
         .context("building HTTP client")?;
 
-    // 1. DNSSEC freshness — attribution of every email-rooted write below
-    // depends on a valid on-chain /sys/dnssec/<issuer> proof: mingo.place for
-    // its own certs, PLUS the broker for external (fallback-certified) authors.
-    ensure_dnssec_fresh(&client, &args.daemon, domain, now_ms / 1000)?;
-    if !plan.externals.is_empty() {
-        let broker_domain = domain_of(&args.broker);
-        ensure_dnssec_fresh(&client, &args.daemon, &broker_domain, now_ms / 1000)?;
-    }
+    // 1. Issuer evidence: nothing to do here. The daemon keeps
+    // /sys/dnssec/<issuer> fresh for every issuer a submitted write names.
 
     // 2. Provision personas (idempotent per (external_email, handle); a fresh
     // key per run is fine — writes are owned by the email, not the key).
@@ -1184,52 +1173,6 @@ fn submit(
     }
 }
 
-/// Mirror the SPA's `ensureDnssecFresh`: ask the daemon whether the on-chain
-/// proof covers now+margin; if not, submit the returned proof as a KEY-ROOTED
-/// write (throwaway key, no owner, no cert — the proof authorizes itself).
-pub fn ensure_dnssec_fresh(
-    client: &reqwest::blocking::Client,
-    daemon: &str,
-    domain: &str,
-    now_s: i64,
-) -> Result<()> {
-    let url = format!(
-        "{}/v1/dnssec?domain={domain}&needed_by={now_s}&margin=3600",
-        daemon.trim_end_matches('/')
-    );
-    let resp: DnssecResp = client
-        .get(&url)
-        .send()
-        .context("dnssec freshness check")?
-        .error_for_status()
-        .context("dnssec freshness check")?
-        .json()
-        .context("parsing dnssec response")?;
-    let Some(proof_b64) = resp.proof_b64.filter(|_| resp.needs_refresh) else {
-        println!("✓ /sys/dnssec/{domain} is fresh");
-        return Ok(());
-    };
-    let proof = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(&proof_b64)
-        .context("decoding dnssec proof")?;
-    let throwaway = SigningKey::generate();
-    let wire_bytes = assemble_write(
-        &throwaway,
-        None,
-        None,
-        "/sys/dnssec/",
-        domain,
-        "dnssec.v1",
-        "application/octet-stream",
-        proof,
-        None,
-        None,
-    )?;
-    submit(client, daemon, &wire_bytes, &format!("dnssec refresh ({domain})"))?;
-    println!("✓ refreshed /sys/dnssec/{domain}");
-    Ok(())
-}
-
 /// The `collection.v1` `_config` for a community's general space — identical
 /// to the genesis one (`genesis.rs`) except for the authoring lag.
 fn space_config(sys_key: &SigningKey, community: &str, max_authoring_lag_s: i64) -> Vec<u8> {
@@ -1256,14 +1199,14 @@ pub fn provision_persona(
 ) -> Result<Provisioned> {
     let kp = KeyPair::generate();
     let key = SigningKey::from_bytes(kp.secret_bytes());
-    let pubkey_b64 = kp.public_key().to_base64();
+    let pubkey_b64 = kp.public_key().to_typed();
     let resp = client
         .post(format!("{}/admin/provision", idp.trim_end_matches('/')))
         .header("X-Admin-Token", admin_token)
         .json(&serde_json::json!({
             "external_email": format!("{handle}.seed@sandmill.org"),
             "handle": handle,
-            "pubkey": { "algorithm": "Ed25519", "publicKey": pubkey_b64 },
+            "pubkey": pubkey_b64,
         }))
         .send()
         .with_context(|| format!("provisioning {handle}"))?;
@@ -1305,7 +1248,7 @@ fn provision_external(
         .header("X-Admin-Token", broker_token)
         .json(&serde_json::json!({
             "email": email,
-            "pubkey": { "algorithm": "Ed25519", "publicKey": kp.public_key().to_base64() },
+            "pubkey": kp.public_key().to_typed(),
         }))
         .send()
         .with_context(|| format!("broker mint for {email}"))?;
@@ -1752,10 +1695,10 @@ mod tests {
         assert_eq!(msg.auth_evidence, None);
         assert_eq!(msg.payload.as_deref(), Some(payload.as_slice()));
 
-        // Key-rooted variant (dnssec refresh): no owner, no cert.
+        // Key-rooted variant: no owner, no cert.
         let kr = assemble_write(
-            &key, None, None, "/sys/dnssec/", "mingo.place", "dnssec.v1",
-            "application/octet-stream", vec![1, 2, 3], None, None,
+            &key, None, None, "/sys/dnssec/", "mingo.place", "dnssec.v2",
+            "application/json", vec![1, 2, 3], None, None,
         )
         .unwrap();
         let msg = wire::parse(&kr).unwrap();
@@ -1773,7 +1716,7 @@ mod tests {
         let expect = SigningKey::from_bytes(&seed).public_key();
 
         let hex_path = dir.join("key.hex");
-        std::fs::write(&hex_path, format!("ed25519:{}\n", hex::encode(seed))).unwrap();
+        std::fs::write(&hex_path, format!("mldsa44:{}\n", hex::encode(seed))).unwrap();
         let k = load_signing_key_file(hex_path.to_str().unwrap()).unwrap();
         assert_eq!(k.public_key().bytes, expect.bytes);
 

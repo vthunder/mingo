@@ -358,7 +358,7 @@ fn assemble_device_wire(
         id: Id::new(&spec.id).map_err(|e| anyhow!("bad id '{}': {e}", spec.id))?,
         object_type: ObjectType::Object,
         signing_key: key.public_key(),
-        signature: Signature([0u8; 64]), // overwritten by sign()
+        signature: Signature::unsigned(), // overwritten by sign()
         content_type: Some(spec.content_type.clone()),
         content_hash: Some(content_hash),
         payload: Some(spec.payload.clone()),
@@ -372,7 +372,7 @@ fn assemble_device_wire(
         prev: None,
         auth_cert: Some(presentation.to_string()),
         auth_evidence: None,
-        auth_warrant: None,
+        auth_warrant: None, extra_headers: Vec::new(),
     };
     msg.sign(&key);
     Ok(wire::serialize(&msg))
@@ -429,7 +429,7 @@ pub fn post(args: &PostArgs) -> Result<()> {
         // unsorted and undated in mingo-web. Mirror the poster: now.0.
         hlc: Some(format!("{now_ms}.0")),
     };
-    let (wire_bytes, issuers) = tokio::runtime::Runtime::new()
+    let (wire_bytes, _issuers) = tokio::runtime::Runtime::new()
         .context("starting async runtime")?
         .block_on(sign_as_logged_in_user(&stored, &args.audience, &spec))?;
 
@@ -454,16 +454,8 @@ pub fn post(args: &PostArgs) -> Result<()> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
-    // Attribution demands a fresh on-chain /sys/dnssec proof for EVERY
-    // issuer in the presentation — refresh on demand, like the poster.
-    for issuer in &issuers {
-        crate::seed::ensure_dnssec_fresh(
-            &client,
-            &args.daemon,
-            issuer,
-            chrono::Utc::now().timestamp(),
-        )?;
-    }
+    // The daemon keeps /sys/dnssec/<issuer> fresh for every issuer in the
+    // presentation when the write is submitted.
     println!("\nSubmitting to {}/v1/submit …", args.daemon);
     let resp = client
         .post(format!("{}/v1/submit", args.daemon.trim_end_matches('/')))

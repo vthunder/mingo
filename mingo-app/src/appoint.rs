@@ -8,7 +8,7 @@
 //! on-chain issuer (`owner_ref`). So the attestation MUST be owned by — and
 //! signed with a cert for — `<commId>@mingo.place`.
 //!
-//! This reuses the `seed` module's write path exactly: an ephemeral Ed25519
+//! This reuses the `seed` module's write path exactly: an ephemeral
 //! keypair is provisioned as `<commId>@mingo.place` via the IdP's
 //! `/admin/provision` (mirroring `seed::provision_persona`), then a single
 //! `attestation.v1` object is `seed::assemble_write`-assembled (identity-cert
@@ -174,15 +174,7 @@ struct ProvisionResp {
     cert: String,
 }
 
-#[derive(Deserialize)]
-struct DnssecResp {
-    #[serde(default)]
-    needs_refresh: bool,
-    #[serde(default)]
-    proof_b64: Option<String>,
-}
-
-fn execute(args: &AppointArgs, plan: &AppointPlan, domain: &str) -> Result<()> {
+fn execute(args: &AppointArgs, plan: &AppointPlan, _domain: &str) -> Result<()> {
     let admin_token = std::env::var(&args.admin_token_env).with_context(|| {
         format!("--execute needs the IdP admin token in ${}", args.admin_token_env)
     })?;
@@ -191,9 +183,7 @@ fn execute(args: &AppointArgs, plan: &AppointPlan, domain: &str) -> Result<()> {
         .build()
         .context("building HTTP client")?;
 
-    // Attribution of the write depends on a fresh on-chain /sys/dnssec/<domain>
-    // proof (the daemon resolves it to authenticate the issuer cert).
-    ensure_dnssec_fresh(&client, &args.daemon, domain, now_unix_s())?;
+    // The daemon keeps /sys/dnssec/<domain> fresh for the write's issuer.
 
     // Mint the <commId>@mingo.place identity cert bound to a fresh ephemeral key.
     let key = KeyPair::generate();
@@ -243,7 +233,7 @@ fn provision_issuer(
         .json(&serde_json::json!({
             "external_email": external_email,
             "handle": comm_id,
-            "pubkey": { "algorithm": "Ed25519", "publicKey": key.public_key().to_base64() },
+            "pubkey": key.public_key().to_typed(),
         }))
         .send()
         .with_context(|| format!("provisioning {comm_id}"))?;
@@ -259,52 +249,6 @@ fn provision_issuer(
         bail!("ABORT — provisioning issuer '{comm_id}' returned success=false");
     }
     Ok(parsed.cert)
-}
-
-/// Mirror `seed::ensure_dnssec_fresh`: ask the daemon whether the on-chain proof
-/// covers now+margin; if not, submit the returned proof as a key-rooted write.
-fn ensure_dnssec_fresh(
-    client: &reqwest::blocking::Client,
-    daemon: &str,
-    domain: &str,
-    now_s: i64,
-) -> Result<()> {
-    let url = format!(
-        "{}/v1/dnssec?domain={domain}&needed_by={now_s}&margin=3600",
-        daemon.trim_end_matches('/')
-    );
-    let resp: DnssecResp = client
-        .get(&url)
-        .send()
-        .context("dnssec freshness check")?
-        .error_for_status()
-        .context("dnssec freshness check")?
-        .json()
-        .context("parsing dnssec response")?;
-    let Some(proof_b64) = resp.proof_b64.filter(|_| resp.needs_refresh) else {
-        println!("✓ /sys/dnssec/{domain} is fresh");
-        return Ok(());
-    };
-    use base64::Engine as _;
-    let proof = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(&proof_b64)
-        .context("decoding dnssec proof")?;
-    let throwaway = SigningKey::generate();
-    let wire_bytes = assemble_write(
-        &throwaway,
-        None,
-        None,
-        "/sys/dnssec/",
-        domain,
-        "dnssec.v1",
-        "application/octet-stream",
-        proof,
-        None,
-        None,
-    )?;
-    submit(client, daemon, &wire_bytes, &format!("dnssec refresh ({domain})"))?;
-    println!("✓ refreshed /sys/dnssec/{domain}");
-    Ok(())
 }
 
 /// POST wire bytes to `<daemon>/v1/submit`; surface a non-success body and stop.

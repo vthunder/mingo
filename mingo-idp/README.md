@@ -37,7 +37,8 @@ Returning users repeat 1–2 (we return the existing handle) and skip the picker
 | `MINGO_IDP_DOMAIN` | `mingo.place` | cert issuer / app domain |
 | `MINGO_APP_ORIGIN` | `https://mingo.place` | required audience of inbound assertions |
 | `MINGO_BROKER_DOMAIN` | `browserid.me` | trusted broker |
-| `MINGO_IDP_KEY_FILE` | `~/.sbo/mingo-idp-key.json` | Ed25519 keypair (browserid-core format) |
+| `MINGO_IDP_KEY_FILE` | `~/.sbo/mingo-idp-key.json` | Issuer keypair: an ML-DSA-44 seed (browserid-core format). The IdP logs the `_browserid` TXT record to publish for it |
+| `MINGO_IDP_CONTACT` | unset | Email published as `contact` in the support document, for attester notices. Not at this domain |
 | `MINGO_IDP_DB` | `~/.sbo/mingo-idp.sqlite` | account/session store |
 | `MINGO_IDP_STATIC` | `static` | IdP assets dir |
 | `MINGO_SPA_DIR` | `../mingo-web` | mingo-web SPA dir |

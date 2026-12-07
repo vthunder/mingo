@@ -44,7 +44,7 @@ use sbo_core::crypto::{ContentHash, Signature, SigningKey};
 use sbo_core::message::{Action, Id, Message, ObjectType, Path};
 use sbo_core::wire;
 
-use crate::seed::{assemble_write, ensure_dnssec_fresh, provision_persona, Provisioned};
+use crate::seed::{assemble_write, provision_persona, Provisioned};
 
 // ===========================================================================
 // CLI args
@@ -383,7 +383,7 @@ fn load_sys_key(path: &str) -> Result<SysKey> {
         path.to_string()
     };
     let key = crate::seed::load_signing_key_file(&expanded)?;
-    let owner = format!("ed25519:{}", hex::encode(key.public_key().bytes));
+    let owner = key.public_key().to_string();
     Ok(SysKey { key, owner })
 }
 
@@ -413,9 +413,7 @@ fn execute(args: &LiveTestArgs, domain: &str, chosen: &[&Scenario]) -> Result<()
         .build()
         .context("building HTTP client")?;
 
-    // Every email-rooted write's attribution needs a fresh on-chain
-    // /sys/dnssec/<domain> proof — refresh it once up front.
-    ensure_dnssec_fresh(&client, &args.daemon, domain, now_s())?;
+    // The daemon keeps /sys/dnssec/<issuer> fresh for each write's issuers.
 
     // Load the sys key for the P2-P4 policy scenarios (best-effort: if it's
     // absent, S9-S13 SKIP rather than aborting the identity scenarios).
@@ -804,7 +802,7 @@ fn assemble_delete(
         id: Id::new(id).map_err(|e| anyhow!("bad id '{id}': {e}"))?,
         object_type: ObjectType::Object,
         signing_key: signing_key.public_key(),
-        signature: Signature([0u8; 64]),
+        signature: Signature::unsigned(),
         content_type: None,
         content_hash: None,
         payload: None,
@@ -818,7 +816,7 @@ fn assemble_delete(
         prev: None,
         auth_cert: auth_cert.map(str::to_string),
         auth_evidence: None,
-        auth_warrant: None,
+        auth_warrant: None, extra_headers: Vec::new(),
     };
     msg.sign(signing_key);
     Ok(wire::serialize(&msg))
@@ -1146,7 +1144,7 @@ fn s9_pinning_immunity(ctx: &mut Ctx) -> Result<Outcome> {
     // Amend A -> v2, REMOVING sys govern (hand govern to a throwaway key).
     let a_oh = object_hash(ctx, &base, "root")?.unwrap_or_default();
     let throwaway = SigningKey::generate();
-    let rand_owner = format!("ed25519:{}", hex::encode(throwaway.public_key().bytes));
+    let rand_owner = throwaway.public_key().to_string();
     let a_v2 = serde_json::json!({
         "grants": [ { "to": { "key": rand_owner }, "can": ["govern"], "on": format!("{base}**") } ]
     });

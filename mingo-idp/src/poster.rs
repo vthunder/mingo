@@ -36,7 +36,7 @@ use axum::extract::State;
 use axum::Json;
 use base64::Engine as _;
 use browserid_agent::{DeviceAgent, DeviceCredential};
-use browserid_core::device::{AccessCert, DeviceCert, Holder, Purpose, Warrant};
+use browserid_core::device::{DeviceCert, Holder, Purpose, Warrant};
 use sbo_core::crypto::{ContentHash, Signature, SigningKey};
 use sbo_core::message::{Action, Id, Message, ObjectType, Path};
 use sbo_core::wire;
@@ -175,103 +175,6 @@ async fn post_json_raw(
     .map_err(|e| AppError::Internal(format!("http task: {e}")))?
 }
 
-/// Headroom over `needed_by` when checking DNSSEC-proof freshness — covers
-/// inclusion latency + clock skew (mirrors the client's `MARGIN`).
-const DNSSEC_MARGIN_SECS: i64 = 3600;
-
-#[derive(Deserialize)]
-struct DnssecInfo {
-    #[serde(default)]
-    needs_refresh: bool,
-    /// The freshly-captured RFC 9102 proof (base64url), present only when a
-    /// refresh is needed.
-    #[serde(default)]
-    proof_b64: Option<String>,
-}
-
-/// GET the daemon's freshness verdict for `/sys/dnssec/<domain>` (and, when
-/// stale, the fresh proof it captured for us).
-async fn get_dnssec(
-    daemon_url: &str,
-    domain: &str,
-    needed_by: i64,
-) -> Result<DnssecInfo, AppError> {
-    let url = format!(
-        "{daemon_url}/v1/dnssec?domain={}&needed_by={needed_by}&margin={DNSSEC_MARGIN_SECS}",
-        urlencoding(domain)
-    );
-    tokio::task::spawn_blocking(move || {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(StdDuration::from_secs(20))
-            .build()
-            .map_err(|e| AppError::Internal(format!("http client: {e}")))?;
-        let resp = client
-            .get(&url)
-            .send()
-            .map_err(|e| AppError::Internal(format!("GET {url}: {e}")))?;
-        let status = resp.status();
-        let text = resp.text().unwrap_or_default();
-        if !status.is_success() {
-            return Err(AppError::Internal(format!("dnssec check {status}: {text}")));
-        }
-        serde_json::from_str(&text)
-            .map_err(|e| AppError::Internal(format!("decode dnssec: {e}; body={text}")))
-    })
-    .await
-    .map_err(|e| AppError::Internal(format!("dnssec task: {e}")))?
-}
-
-/// Ensure `/sys/dnssec/<domain>`'s on-chain proof is valid through `now +
-/// margin`, refreshing it server-side when it isn't. An attributed write
-/// verifies only if the presentation issuer has a fresh on-chain proof, and in
-/// server-side mode no browser is posting them. The refresh is a key-rooted,
-/// self-authorizing write, so a throwaway key signs it. **Fail-closed**: if we
-/// can't confirm freshness, error out rather than submit a doomed write.
-async fn ensure_dnssec_fresh(daemon_url: &str, domain: &str) -> Result<(), AppError> {
-    let now = chrono::Utc::now().timestamp();
-    let info = get_dnssec(daemon_url, domain, now).await.map_err(|e| {
-        AppError::Internal(format!(
-            "could not confirm the DNSSEC attribution proof for '{domain}' is fresh \
-             (required before mingo can post on your behalf) — please retry: {e}"
-        ))
-    })?;
-    let proof_b64 = match (info.needs_refresh, info.proof_b64) {
-        (false, _) => return Ok(()),
-        (true, Some(p)) => p,
-        (true, None) => {
-            return Err(AppError::Internal(format!(
-                "the DNSSEC attribution proof for '{domain}' is stale and could not be \
-                 refreshed (required before mingo can post on your behalf) — please retry"
-            )));
-        }
-    };
-    let proof = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(proof_b64.trim())
-        .map_err(|e| AppError::Internal(format!("decode dnssec proof for {domain}: {e}")))?;
-    let ephemeral = SigningKey::generate();
-    let wire = sbo_core::presets::set_dnssec(&ephemeral, domain, &proof);
-    submit_wire(daemon_url.to_string(), wire).await.map_err(|e| {
-        AppError::Internal(format!(
-            "could not refresh the DNSSEC attribution proof for '{domain}' \
-             (required before mingo can post on your behalf) — please retry: {e}"
-        ))
-    })?;
-    tracing::info!(domain, "refreshed on-chain /sys/dnssec proof (server-side)");
-    Ok(())
-}
-
-/// Minimal query-component percent-encoding.
-fn urlencoding(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 /// POST raw SBO wire bytes to the daemon's `/v1/submit`.
 async fn submit_wire(daemon_url: String, wire: Vec<u8>) -> Result<serde_json::Value, AppError> {
     let url = format!("{daemon_url}/v1/submit");
@@ -350,10 +253,7 @@ pub async fn enable(
         serde_json::json!({
             // Unused for a foreign grantee (the poster holds its own cert), but
             // the endpoint requires a well-formed key.
-            "provisioning_pubkey": {
-                "algorithm": "Ed25519",
-                "publicKey": st.poster_key.public_key().to_base64(),
-            },
+            "provisioning_pubkey": st.poster_key.public_key().to_typed(),
             "grantor": user_email,
             "grantee": poster,
             "grantee_holder": POSTER_HOLDER,
@@ -621,17 +521,8 @@ pub async fn submit(
         .await
         .map_err(|e| AppError::Internal(format!("access mint: {e}")))?;
 
-    // The attribution proof for EVERY distinct issuer in the presentation
-    // must be fresh on-chain before the daemon will attribute the write:
-    // the access cert's (the poster's own issuer) AND the config cert's
-    // (the user's issuer — different when the delegated grant crosses
-    // issuers, e.g. a broker-rooted me@<handle> user). Ensuring only the
-    // config side is how the first live handle identity hit 'signer
-    // carries no valid attribution' while /sys/dnssec/mingo.place rotted
-    // (bean mingo-hg5z).
-    for issuer in presentation_issuers(&presentation)? {
-        ensure_dnssec_fresh(&st.config.daemon_url, &issuer).await?;
-    }
+    // The daemon keeps /sys/dnssec/<issuer> fresh for both issuers in the
+    // presentation when the write is submitted.
 
     // Only post (incl. edit-as-update) and owner-delete are signable on a
     // user's behalf. Reject anything else rather than silently downgrading.
@@ -671,7 +562,7 @@ pub async fn submit(
         prev: req.prev,
         auth_cert: Some(presentation),
         auth_evidence: None,
-        auth_warrant: None,
+        auth_warrant: None, extra_headers: Vec::new(),
     };
     msg.sign(&key);
     let wire_bytes = wire::serialize(&msg);
@@ -700,102 +591,9 @@ pub async fn submit(
     Ok(Json(result))
 }
 
-/// The 4th `~`-object of a presentation (the config cert) — its `iss` is the
-/// presentation's single issuer (verify enforces config.iss == access.iss).
-fn agent_cert_of(presentation: &str) -> Result<&str, AppError> {
-    presentation
-        .split('~')
-        .nth(3)
-        .ok_or_else(|| AppError::Internal("presentation is not 4 ~-joined objects".into()))
-}
-
-/// The distinct issuers whose on-chain `/sys/dnssec` proof the daemon's
-/// attribution verifier will demand for this presentation: the access
-/// cert's (grantee) and the config cert's (grantor). Mirrors
-/// `sbo_core::device_attribution`'s own per-issuer evidence loop.
-fn presentation_issuers(presentation: &str) -> Result<Vec<String>, AppError> {
-    let access = presentation
-        .split('~')
-        .next()
-        .ok_or_else(|| AppError::Internal("empty presentation".into()))?;
-    let access_iss = AccessCert::parse(access)
-        .map_err(|e| AppError::Internal(format!("presentation access cert: {e}")))?
-        .claims()
-        .iss
-        .clone();
-    let config_iss = DeviceCert::parse(agent_cert_of(presentation)?)
-        .map_err(|e| AppError::Internal(format!("presentation config cert: {e}")))?
-        .claims()
-        .iss
-        .clone();
-    let mut issuers = vec![access_iss];
-    if !issuers.contains(&config_iss) {
-        issuers.push(config_iss);
-    }
-    Ok(issuers)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A cross-issuer delegated grant (broker-rooted user, e.g.
-    /// `me@<handle>`) needs BOTH issuers' proofs fresh; a same-issuer one
-    /// needs exactly one ensure. Ensuring only the config side left
-    /// /sys/dnssec/mingo.place stale until the first live handle identity
-    /// hit it (mingo-hg5z).
-    #[test]
-    fn presentation_issuers_covers_both_certs_deduped() {
-        use browserid_core::KeyPair;
-        use chrono::Duration;
-
-        let mingo_key = KeyPair::generate();
-        let broker_key = KeyPair::generate();
-        let access_pub = KeyPair::generate().public_key();
-        let device_pub = KeyPair::generate().public_key();
-
-        let access = AccessCert::create(
-            "mingo.place",
-            "mingo-poster@mingo.place",
-            Holder::new("h.poster").unwrap(),
-            &access_pub,
-            Duration::hours(24),
-            &mingo_key,
-            None,
-        )
-        .unwrap();
-        let config = |iss: &str, key: &KeyPair| {
-            DeviceCert::create(
-                iss,
-                &device_pub,
-                Purpose::Authorization,
-                Holder::new("h.user").unwrap(),
-                vec!["me@dan.bsky.social".into()],
-                Duration::days(90),
-                key,
-                None,
-            )
-            .unwrap()
-        };
-
-        // Middle parts (assertion~warrant) are never parsed by this helper.
-        let cross = format!(
-            "{}~a~w~{}",
-            access.encoded(),
-            config("browserid.me", &broker_key).encoded()
-        );
-        assert_eq!(
-            presentation_issuers(&cross).unwrap(),
-            vec!["mingo.place".to_string(), "browserid.me".to_string()]
-        );
-
-        let same = format!(
-            "{}~a~w~{}",
-            access.encoded(),
-            config("mingo.place", &mingo_key).encoded()
-        );
-        assert_eq!(presentation_issuers(&same).unwrap(), vec!["mingo.place".to_string()]);
-    }
 
     #[test]
     fn default_scopes_carry_as_user_and_bound_paths() {
@@ -834,11 +632,5 @@ mod tests {
         assert!(warrant_authors_as(&new, "dan@mingo.place"));
         assert!(!warrant_authors_as(&new, "someone@else"));
         assert!(!warrant_authors_as("garbage", "dan@mingo.place"));
-    }
-
-    #[test]
-    fn presentation_issuer_extraction_takes_the_config_cert() {
-        assert_eq!(agent_cert_of("a~b~c~d").unwrap(), "d");
-        assert!(agent_cert_of("a~b~c").is_err());
     }
 }

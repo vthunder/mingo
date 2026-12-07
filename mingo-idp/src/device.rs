@@ -63,26 +63,13 @@ pub struct DeviceCertResp {
 /// Deterministic (same key → same holder, so a re-issue keeps the slot), unique
 /// per device, and dotted so the browser can form a `<prefix>.*` login matcher.
 fn holder_for_device(device_pub: &PublicKey) -> String {
-    let clean: String = device_pub
-        .to_base64()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    // clean is a 43-char ed25519 base64; slices are safe, but guard anyway.
-    let pre = &clean[..6.min(clean.len())];
-    let id = &clean[6.min(clean.len())..16.min(clean.len())];
-    format!("br{pre}.{id}")
+    // The key id is 16 hex characters of the key's hash.
+    let id = device_pub.key_id();
+    format!("br{}.{}", &id[..6], &id[6..])
 }
 
 fn parse_pubkey(p: &PubKeyJson) -> Result<PublicKey, AppError> {
-    if p.algorithm != "Ed25519" {
-        return Err(AppError::BadRequest(format!(
-            "unsupported algorithm: {}",
-            p.algorithm
-        )));
-    }
-    PublicKey::from_base64(&p.public_key)
+    PublicKey::parse(p)
         .map_err(|e| AppError::BadRequest(format!("invalid public key: {e}")))
 }
 

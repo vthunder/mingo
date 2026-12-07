@@ -66,14 +66,14 @@ fn provision(
 ) -> anyhow::Result<Member> {
     let kp = KeyPair::generate();
     let key = SigningKey::from_bytes(kp.secret_bytes());
-    let pubkey_b64 = kp.public_key().to_base64();
+    let pubkey_b64 = kp.public_key().to_typed();
     let resp = client
         .post(format!("{IDP}/admin/provision"))
         .header("X-Admin-Token", admin_token)
         .json(&serde_json::json!({
             "external_email": format!("{handle}.seed@sandmill.org"),
             "handle": handle,
-            "pubkey": { "algorithm": "Ed25519", "publicKey": pubkey_b64 },
+            "pubkey": pubkey_b64,
         }))
         .send()?;
     let status = resp.status();

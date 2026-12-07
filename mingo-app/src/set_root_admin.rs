@@ -36,13 +36,13 @@ use crate::seed::{assemble_write, load_signing_key_file};
 
 pub struct SetRootAdminArgs {
     /// The FULL admin member list. Each entry is either a key
-    /// (`ed25519:<hex>` or `key:<hex>` → `{"key": "ed25519:<hex>"}`) or an
+    /// (a typed key, `mldsa44:<hex>` → `{"key": "mldsa44:<hex>"}`) or an
     /// email/name → a bare string (`"danmills@sandmill.org"`, the untagged
     /// `Identity::Name` form). Repeatable.
     pub admin: Vec<String>,
     /// SBO daemon origin (read the current policy + submit the update).
     pub daemon: String,
-    /// Sys key file (`ed25519:<hex>` export or JSON `{"secret_key": <hex>}`),
+    /// Sys key file (`mldsa44:<hex>` export or JSON `{"secret_key": <hex>}`),
     /// `~` expanded. Holds admin-by-key → `govern` on `/**`; signs the update.
     pub sys_key_file: String,
     /// Actually submit the update (default is a dry-run print).
@@ -54,8 +54,8 @@ pub struct SetRootAdminArgs {
 
 /// Parse one `--admin <id>` into its policy member object.
 ///
-/// - `ed25519:<hex>` / `key:<hex>` → `{"key": "ed25519:<hex>"}` (the on-chain
-///   admin-by-key form; a `key:` prefix is normalized to `ed25519:`).
+/// - a typed key (`mldsa44:<hex>` or `rsa3072-pss-sha256:<hex>`) →
+///   `{"key": "<typed key>"}` (the on-chain admin-by-key form).
 /// - anything else (an email like `danmills@sandmill.org`, or a bare name like
 ///   `sys`) → a bare JSON string. `Identity::Name` is an UNTAGGED string variant
 ///   in sbo's policy schema (`"danmills@sandmill.org"`), NOT `{"name": …}` —
@@ -66,25 +66,23 @@ pub fn parse_admin_member(spec: &str) -> Result<Value> {
     if spec.is_empty() {
         bail!("empty --admin entry");
     }
-    if let Some(hex) = spec
-        .strip_prefix("ed25519:")
-        .or_else(|| spec.strip_prefix("key:"))
-    {
-        let hex = hex.trim();
-        // Validate it's real hex of a 32-byte ed25519 pubkey so we never install
-        // an admin key that can never match a signer.
-        let raw = hex::decode(hex).with_context(|| format!("--admin '{spec}': decoding key hex"))?;
-        if raw.len() != 32 {
-            bail!("--admin '{spec}': ed25519 pubkey must be 32 bytes ({} given)", raw.len());
-        }
-        Ok(serde_json::json!({ "key": format!("ed25519:{hex}") }))
+    let algorithm = spec.split_once(':').map(|(a, _)| a);
+    if algorithm.is_some_and(|a| a == "ed25519" || a == "key") {
+        bail!("--admin '{spec}': not a typed key (protocol v2 keys are `mldsa44:<hex>` or `rsa3072-pss-sha256:<hex>`)");
+    }
+    if algorithm.is_some_and(|a| sbo_core::crypto::Algorithm::from_name(a).is_some()) {
+        // Validate the whole key (algorithm and exact length) so we never
+        // install an admin key that can never match a signer.
+        let key = sbo_core::crypto::PublicKey::parse(spec)
+            .map_err(|e| anyhow::anyhow!("--admin '{spec}': {e}"))?;
+        Ok(serde_json::json!({ "key": key.to_string() }))
     } else {
         // Identity::Name is an untagged bare string, not an object.
         Ok(Value::String(spec.to_string()))
     }
 }
 
-/// A key member's `ed25519:<hex>` string, if this member is a `{"key": ...}`.
+/// A key member's typed key string, if this member is a `{"key": ...}`.
 fn member_key(m: &Value) -> Option<&str> {
     m.get("key").and_then(Value::as_str)
 }
@@ -360,10 +358,10 @@ pub fn run(args: &SetRootAdminArgs) -> Result<()> {
     Ok(())
 }
 
-/// `~`-expand and load the sys key, returning its `ed25519:<hex>` owner string.
+/// `~`-expand and load the sys key, returning its typed-key owner string.
 fn load_sys_owner(path: &str) -> Result<String> {
     let key = load_signing_key_file(&expand_tilde(path))?;
-    Ok(format!("ed25519:{}", hex::encode(key.public_key().bytes)))
+    Ok(key.public_key().to_string())
 }
 
 /// Expand a leading `~` to `$HOME` (mirrors livetest's key-file handling).
@@ -393,29 +391,29 @@ mod tests {
                 { "can": ["update", "delete"], "on": "/sys/names/*", "to": "owner" },
                 { "can": ["*"], "on": "/u/$owner/**", "to": "owner" },
                 { "can": ["create", "update"], "on": "/sys/dnssec/**", "to": "*" },
-                { "can": ["create"], "on": "/sys/checkpoints/**", "to": { "key": "ed25519:937fc1e8073a1d3939bb59fa744e4fd2d7ff365c2cd573ca8a931b47e7949c00" } },
+                { "can": ["create"], "on": "/sys/checkpoints/**", "to": { "key": test_key(2) } },
                 { "can": ["post", "transfer", "delete", "govern"], "on": "/**", "to": { "role": "admin" } }
             ],
             "restrictions": [
                 { "on": "/communities/*/spaces/**", "require": { "not_attested": { "type": "ban" } } },
-                { "on": "/sys/dnssec/**", "require": { "content_type": "application/octet-stream", "dnssec_proof": true, "schema": "dnssec.v1" } }
+                { "on": "/sys/dnssec/**", "require": { "content_type": "application/json", "dnssec_proof": true, "schema": "dnssec.v2" } }
             ],
-            "roles": { "admin": [{ "key": "ed25519:564aafe4694de311c85f8faed52b2943336678018f9e1ddd2594c107c5ccf4bd" }] }
+            "roles": { "admin": [{ "key": test_key(1) }] }
         })
     }
 
-    const SYS_KEY: &str = "ed25519:564aafe4694de311c85f8faed52b2943336678018f9e1ddd2594c107c5ccf4bd";
+    /// The typed public key of a fixed test seed.
+    fn test_key(n: u8) -> String {
+        sbo_core::crypto::SigningKey::from_bytes(&[n; 32]).public_key().to_string()
+    }
 
     #[test]
-    fn key_specs_normalize_to_ed25519_key_members() {
-        let hex = "564aafe4694de311c85f8faed52b2943336678018f9e1ddd2594c107c5ccf4bd";
+    fn typed_key_specs_become_key_members() {
+        let key = test_key(1);
+        assert!(key.starts_with("mldsa44:"));
         assert_eq!(
-            parse_admin_member(&format!("ed25519:{hex}")).unwrap(),
-            serde_json::json!({ "key": format!("ed25519:{hex}") })
-        );
-        assert_eq!(
-            parse_admin_member(&format!("key:{hex}")).unwrap(),
-            serde_json::json!({ "key": format!("ed25519:{hex}") })
+            parse_admin_member(&format!(" {key} ")).unwrap(),
+            serde_json::json!({ "key": key })
         );
     }
 
@@ -434,8 +432,12 @@ mod tests {
 
     #[test]
     fn bad_key_hex_is_rejected() {
-        assert!(parse_admin_member("ed25519:nothex").is_err());
-        assert!(parse_admin_member("ed25519:dead").is_err()); // too short
+        assert!(parse_admin_member("mldsa44:nothex").is_err());
+        assert!(parse_admin_member("mldsa44:dead").is_err()); // too short
+        // Pre-v2 forms are refused, not read as names.
+        let old = "564aafe4694de311c85f8faed52b2943336678018f9e1ddd2594c107c5ccf4bd";
+        assert!(parse_admin_member(&format!("ed25519:{old}")).is_err());
+        assert!(parse_admin_member(&format!("key:{old}")).is_err());
         assert!(parse_admin_member("").is_err());
     }
 
@@ -444,7 +446,7 @@ mod tests {
         let policy = sample_policy();
         let before = fingerprint(&policy);
         let proposed = vec![
-            parse_admin_member(SYS_KEY).unwrap(),
+            parse_admin_member(&test_key(1)).unwrap(),
             parse_admin_member("danmills@sandmill.org").unwrap(),
         ];
         let updated = mutate_admin(&policy, &proposed).unwrap();
@@ -454,7 +456,7 @@ mod tests {
         assert_eq!(
             updated["roles"]["admin"],
             serde_json::json!([
-                parse_admin_member(SYS_KEY).unwrap(),
+                parse_admin_member(&test_key(1)).unwrap(),
                 "danmills@sandmill.org"
             ])
         );
@@ -472,13 +474,13 @@ mod tests {
     fn cutover_detection() {
         // Dual-admin transition keeps the sys key → NOT a cutover.
         let transition = vec![
-            parse_admin_member(SYS_KEY).unwrap(),
+            parse_admin_member(&test_key(1)).unwrap(),
             parse_admin_member("danmills@sandmill.org").unwrap(),
         ];
-        assert!(!is_cutover(&transition, SYS_KEY));
+        assert!(!is_cutover(&transition, &test_key(1)));
 
         // Email-only final cutover drops the sys key → IS a cutover.
         let final_admin = vec![parse_admin_member("danmills@sandmill.org").unwrap()];
-        assert!(is_cutover(&final_admin, SYS_KEY));
+        assert!(is_cutover(&final_admin, &test_key(1)));
     }
 }

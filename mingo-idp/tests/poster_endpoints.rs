@@ -36,6 +36,7 @@ fn test_config(domain: String, broker_domain: String) -> Config {
         allow_http_verify: true,
         agent_provisioning: false,
         agent_quota: 5,
+        contact: None,
     }
 }
 
@@ -75,7 +76,7 @@ async fn start_stub_broker() -> (String, KeyPair) {
 
     let request = post(|Json(body): Json<Value>| async move {
         // Remember the pubkey by encoding it into the code (stateless stub).
-        let pubkey = body["provisioning_pubkey"]["publicKey"].as_str().unwrap().to_string();
+        let pubkey = body["provisioning_pubkey"].as_str().unwrap().to_string();
         Json(json!({
             "success": true,
             "code": format!("apr_{pubkey}"),
@@ -90,7 +91,7 @@ async fn start_stub_broker() -> (String, KeyPair) {
     let poll = post(move |Json(body): Json<Value>| async move {
         let code = body["code"].as_str().unwrap_or_default().to_string();
         let pubkey = code.strip_prefix("apr_").unwrap_or_default();
-        let device_pub = browserid_core::PublicKey::from_base64(pubkey).unwrap();
+        let device_pub = browserid_core::PublicKey::parse(pubkey).unwrap();
         let holder = Holder::new("svcpfx.poster1").unwrap();
         let device_cert = DeviceCert::create(
             "broker.test", &device_pub, Purpose::Authentication, holder,

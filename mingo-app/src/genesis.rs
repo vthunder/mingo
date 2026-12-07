@@ -118,7 +118,7 @@ pub fn community_policy_open(
     // restated here. Managed communities are sys-written, so sys keeps it; a
     // future user-created (delegated/pinned) board would carry it as a mandated
     // reserved grant (P3).
-    let sys_pubkey = format!("ed25519:{}", hex::encode(signing_key.public_key().bytes));
+    let sys_pubkey = signing_key.public_key().to_string();
     let payload = serde_json::to_vec(&serde_json::json!({
         "roles": {
             "member": [{ "attested": { "type": membership_type } }],
@@ -208,6 +208,10 @@ pub fn mingo_genesis(
     // BEFORE the domain object, which references it via `Auth-Evidence: ref:`. `None`
     // → plain Mode B (standalone domain key, no self-cert).
     domain_dnssec_evidence: Option<&[u8]>,
+    // The attester keys pinned at /sys/trust/attester (protocol v2). With none,
+    // no attester is pinned and only real chains at the bar attribute writes;
+    // today that means no email-rooted write would attribute.
+    attester_keys: &[browserid_core::PublicKey],
 ) -> Vec<u8> {
     let domain_public_key = domain_signing_key.public_key();
     let sys_public_key = sys_signing_key.public_key();
@@ -215,7 +219,7 @@ pub fn mingo_genesis(
     let mut batch = Vec::new();
 
     // 0. (Self-certifying Mode B) Seed the domain's DNSSEC proof BEFORE the domain
-    // object so domain.v1 validation finds it. The dnssec.v1 payload is the
+    // object so domain.v1 validation finds it. The dnssec.v2 payload is the
     // _browserid.<domain> chain; it self-authenticates against the pinned root KSK,
     // so any signer may post it (we use the domain key).
     if let Some(evidence) = domain_dnssec_evidence {
@@ -226,21 +230,21 @@ pub fn mingo_genesis(
             id: Id::new(domain_name).unwrap(),
             object_type: ObjectType::Object,
             signing_key: domain_public_key.clone(),
-            signature: Signature([0u8; 64]),
-            content_type: Some("application/octet-stream".to_string()),
+            signature: Signature::unsigned(),
+            content_type: Some("application/json".to_string()),
             content_hash: Some(ev_hash),
             payload: Some(evidence.to_vec()),
             owner: None,
             creator: None,
             content_encoding: None,
-            content_schema: Some("dnssec.v1".to_string()),
+            content_schema: Some("dnssec.v2".to_string()),
             policy_ref: None,
             related: None,
             hlc: None,
             prev: None,
             auth_cert: None,
             auth_evidence: None,
-            auth_warrant: None,
+            auth_warrant: None, extra_headers: Vec::new(),
         };
         ev_msg.sign(domain_signing_key);
         batch.extend(wire::serialize(&ev_msg));
@@ -260,7 +264,7 @@ pub fn mingo_genesis(
         id: Id::new(domain_name).unwrap(),
         object_type: ObjectType::Object,
         signing_key: domain_public_key,
-        signature: Signature([0u8; 64]),
+        signature: Signature::unsigned(),
         content_type: Some("application/jwt".to_string()),
         content_hash: Some(domain_hash),
         payload: Some(domain_bytes),
@@ -274,7 +278,7 @@ pub fn mingo_genesis(
         prev: None,
         auth_cert: None,
         auth_evidence: domain_auth_evidence,
-        auth_warrant: None,
+        auth_warrant: None, extra_headers: Vec::new(),
     };
     domain_msg.sign(domain_signing_key);
     batch.extend(wire::serialize(&domain_msg));
@@ -297,7 +301,7 @@ pub fn mingo_genesis(
         id: Id::new("sys").unwrap(),
         object_type: ObjectType::Object,
         signing_key: sys_public_key.clone(),
-        signature: Signature([0u8; 64]),
+        signature: Signature::unsigned(),
         content_type: Some("application/jwt".to_string()),
         content_hash: Some(sys_hash),
         payload: Some(sys_bytes),
@@ -311,7 +315,7 @@ pub fn mingo_genesis(
         prev: None,
         auth_cert: None,
         auth_evidence: None,
-        auth_warrant: None,
+        auth_warrant: None, extra_headers: Vec::new(),
     };
     sys_msg.sign(sys_signing_key);
     batch.extend(wire::serialize(&sys_msg));
@@ -338,7 +342,7 @@ pub fn mingo_genesis(
         id: Id::new("sys-checkpointer").unwrap(),
         object_type: ObjectType::Object,
         signing_key: checkpoint_public_key,
-        signature: Signature([0u8; 64]),
+        signature: Signature::unsigned(),
         content_type: Some("application/jwt".to_string()),
         content_hash: Some(ckpt_hash),
         payload: Some(ckpt_bytes),
@@ -352,13 +356,28 @@ pub fn mingo_genesis(
         prev: None,
         auth_cert: None,
         auth_evidence: None,
-        auth_warrant: None,
+        auth_warrant: None, extra_headers: Vec::new(),
     };
     ckpt_msg.sign(checkpoint_signing_key);
     batch.extend(wire::serialize(&ckpt_msg));
 
     // 3. Pinned broker list (on-chain attribution trust anchor).
     batch.extend(set_trust_brokers(sys_signing_key, &[broker]));
+
+    // 3b. The DNSSEC anchors of protocol v2: the algorithm bar a real chain
+    // must meet, and the attester keys accepted below it. Both in force from
+    // the start of the repository.
+    batch.extend(sbo_core::presets::set_trust_dnssec_bar(
+        sys_signing_key,
+        sbo_core::attribution::PROTOCOL_BAR,
+        0,
+    ));
+    if !attester_keys.is_empty() {
+        batch.extend(
+            sbo_core::presets::set_trust_attester(sys_signing_key, attester_keys, 0)
+                .expect("attester keys are mldsa44"),
+        );
+    }
 
     // 4. Per-community descriptor + policy + general-space collection config.
     for c in communities {
@@ -397,17 +416,14 @@ pub fn mingo_genesis(
     // `checkpointer@mingo.place` signer. Keying by the fixed pubkey is a clean
     // pubkey compare (evaluate.rs Identity::Key) that sidesteps name resolution
     // entirely — the right match for a machine authority whose key is set here.
-    let checkpoint_pubkey = format!(
-        "ed25519:{}",
-        hex::encode(checkpoint_signing_key.public_key().bytes)
-    );
+    let checkpoint_pubkey = checkpoint_signing_key.public_key().to_string();
     // Match `admin` by the sys PUBLIC KEY, not the bare name "sys". A bare-name
     // member canonicalizes to `sys@mingo.place`, which the IdP could also attribute
     // to a browserid cert — so a name-form admin role is reachable by anyone the IdP
     // issues `sys@mingo.place` to (privilege escalation, mingo-d7bi). Keying by the
     // genesis sys key (evaluate.rs Identity::Key, a direct-signature pubkey compare)
     // makes admin authority depend ONLY on holding the sys key, never on IdP issuance.
-    let sys_pubkey = format!("ed25519:{}", hex::encode(sys_public_key.bytes));
+    let sys_pubkey = sys_public_key.to_string();
     let policy_payload = serde_json::json!({
         // `admin` is the sys identity (matched by key). SBO has no superuser; sys-level
         // authority to relocate/remove any object (e.g. moderation, layout migrations)
@@ -450,7 +466,7 @@ pub fn mingo_genesis(
         id: Id::new("root").unwrap(),
         object_type: ObjectType::Object,
         signing_key: sys_public_key,
-        signature: Signature([0u8; 64]),
+        signature: Signature::unsigned(),
         content_type: Some("application/json".to_string()),
         content_hash: Some(policy_hash),
         payload: Some(policy_bytes),
@@ -464,7 +480,7 @@ pub fn mingo_genesis(
         prev: None,
         auth_cert: None,
         auth_evidence: None,
-        auth_warrant: None,
+        auth_warrant: None, extra_headers: Vec::new(),
     };
     policy_msg.sign(sys_signing_key);
     batch.extend(wire::serialize(&policy_msg));
@@ -531,6 +547,7 @@ mod tests {
             &[],
             Some(1_700_000_000),
             None,
+            &[],
         );
         let msgs = wire::parse_batch(&batch).expect("batch parses");
         let policy_msg = msgs
@@ -550,7 +567,7 @@ mod tests {
             v["roles"]["admin"][0]["key"]
                 .as_str()
                 .unwrap()
-                .starts_with("ed25519:"),
+                .starts_with("mldsa44:"),
             "admin role member must be key-form"
         );
         let admin_grant = v["grants"]
@@ -594,8 +611,8 @@ mod tests {
             ckpt_grant["to"]["key"]
                 .as_str()
                 .unwrap()
-                .starts_with("ed25519:"),
-            "checkpointer grant must match by ed25519 pubkey"
+                .starts_with("mldsa44:"),
+            "checkpointer grant must match by typed pubkey"
         );
         let ckpt_can: Vec<&str> = ckpt_grant["can"]
             .as_array()
@@ -657,6 +674,7 @@ mod tests {
             &communities,
             Some(1_700_000_000),
             None,
+            &[],
         );
 
         // The batch parses into a stream of well-formed, signature-valid messages.
@@ -665,8 +683,9 @@ mod tests {
             sbo_core::message::verify_message(msg).expect("each message verifies");
         }
 
-        // 1 domain + 1 sys + 1 checkpointer + 1 trust + 3 communities * 3 + 1 root policy = 14.
-        assert_eq!(msgs.len(), 14);
+        // 1 domain + 1 sys + 1 checkpointer + 2 trust (brokers, the bar; no
+        // attester key given) + 3 communities * 3 + 1 root policy = 15.
+        assert_eq!(msgs.len(), 15);
         // The hub root policy is the final write (genesis-mode ordering).
         let last = msgs.last().unwrap();
         assert_eq!(last.path.to_string(), "/sys/policies/");
@@ -697,23 +716,24 @@ mod tests {
             &[],
             Some(1_700_000_000),
             Some(evidence),
+            &[],
         );
         let msgs = wire::parse_batch(&batch).expect("batch parses");
 
-        // A dnssec.v1 object is seeded at /sys/dnssec/mingo.place, BEFORE the domain object…
+        // A dnssec.v2 object is seeded at /sys/dnssec/mingo.place, BEFORE the domain object…
         let dnssec_idx = msgs
             .iter()
             .position(|m| {
                 m.path.to_string() == "/sys/dnssec/"
                     && m.id.as_str() == "mingo.place"
-                    && m.content_schema.as_deref() == Some("dnssec.v1")
+                    && m.content_schema.as_deref() == Some("dnssec.v2")
             })
-            .expect("dnssec.v1 seeded");
+            .expect("dnssec.v2 seeded");
         let domain_idx = msgs
             .iter()
             .position(|m| m.path.to_string() == "/sys/domains/" && m.id.as_str() == "mingo.place")
             .expect("domain object present");
-        assert!(dnssec_idx < domain_idx, "dnssec.v1 must precede domain.v1");
+        assert!(dnssec_idx < domain_idx, "dnssec.v2 must precede domain.v1");
         assert_eq!(msgs[dnssec_idx].payload.as_deref(), Some(evidence));
         // …and the domain object references it via Auth-Evidence: ref:.
         assert_eq!(
@@ -731,15 +751,40 @@ mod tests {
             &[],
             Some(1_700_000_000),
             None,
+            &[],
         );
         let pmsgs = wire::parse_batch(&plain).unwrap();
         assert!(!pmsgs
             .iter()
-            .any(|m| m.content_schema.as_deref() == Some("dnssec.v1")));
+            .any(|m| m.content_schema.as_deref() == Some("dnssec.v2")));
         let pdomain = pmsgs
             .iter()
             .find(|m| m.path.to_string() == "/sys/domains/")
             .unwrap();
         assert_eq!(pdomain.auth_evidence, None);
+    }
+
+    #[test]
+    fn genesis_pins_the_bar_and_the_attester_before_the_root_policy() {
+        use sbo_core::attribution::TrustAnchors;
+        let (domain_key, sys_key, ckpt_key) = (SigningKey::generate(), SigningKey::generate(), SigningKey::generate());
+        let attester = browserid_core::KeyPair::generate().public_key();
+        let build = |keys: &[browserid_core::PublicKey]| {
+            let batch = mingo_genesis(&domain_key, &sys_key, &ckpt_key, "mingo.place", "browserid.me", &[], Some(1_700_000_000), None, keys);
+            wire::parse_batch(&batch).expect("batch parses")
+        };
+        let msgs = build(&[attester]);
+        let at = |id: &str| msgs.iter().position(|m| m.path.to_string() == "/sys/trust/" && m.id.as_str() == id);
+        let policy = msgs.iter().position(|m| m.path.to_string() == "/sys/policies/" && m.id.as_str() == "root").unwrap();
+        let (bar, att) = (at("dnssec-bar").expect("bar pinned"), at("attester").expect("attester pinned"));
+        assert!(bar < policy && att < policy);
+        let bar = TrustAnchors::parse_bar(msgs[bar].payload.as_ref().unwrap()).unwrap();
+        assert_eq!(bar[0].algorithms, vec![18]);
+        let keys = TrustAnchors::parse_attester(msgs[att].payload.as_ref().unwrap()).unwrap();
+        assert_eq!((keys.len(), keys[0].algorithm), (1, 18));
+        // With no key given, the bar is still pinned and no attester is.
+        let msgs = build(&[]);
+        assert!(msgs.iter().any(|m| m.id.as_str() == "dnssec-bar"));
+        assert!(!msgs.iter().any(|m| m.id.as_str() == "attester"));
     }
 }

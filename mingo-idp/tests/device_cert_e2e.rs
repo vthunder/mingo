@@ -41,6 +41,7 @@ fn test_config(domain: String) -> Config {
         allow_http_verify: true,
         agent_provisioning: false,
         agent_quota: 5,
+        contact: None,
     }
 }
 
@@ -107,8 +108,8 @@ async fn device_cert_issuance_and_headless_mint_and_present() {
         .post(format!("{}/device_cert", idp.base))
         .header("Cookie", format!("mingo_session={sid}"))
         .json(&serde_json::json!({
-            "device_pubkey": { "algorithm": "Ed25519", "publicKey": device_kp.public_key().to_base64() },
-            "config_pubkey": { "algorithm": "Ed25519", "publicKey": config_kp.public_key().to_base64() },
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .send()
         .await
@@ -134,8 +135,8 @@ async fn device_cert_issuance_and_headless_mint_and_present() {
     let unauth = http
         .post(format!("{}/device_cert", idp.base))
         .json(&serde_json::json!({
-            "device_pubkey": { "algorithm": "Ed25519", "publicKey": device_kp.public_key().to_base64() },
-            "config_pubkey": { "algorithm": "Ed25519", "publicKey": config_kp.public_key().to_base64() },
+            "device_pubkey": device_kp.public_key().to_typed(),
+            "config_pubkey": config_kp.public_key().to_typed(),
         }))
         .send()
         .await

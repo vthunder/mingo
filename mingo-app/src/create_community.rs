@@ -39,11 +39,11 @@ fn signed_delete(key: &SigningKey, path: &str, id: &str) -> Vec<u8> {
         id: Id::new(id).expect("id"),
         object_type: ObjectType::Object,
         signing_key: key.public_key(),
-        signature: Signature([0u8; 64]),
+        signature: Signature::unsigned(),
         content_type: None, content_hash: None, payload: None,
         owner: None, creator: None, content_encoding: None, content_schema: None,
         policy_ref: None, related: None, hlc: None, prev: None,
-        auth_cert: None, auth_evidence: None, auth_warrant: None,
+        auth_cert: None, auth_evidence: None, auth_warrant: None, extra_headers: Vec::new(),
     };
     msg.sign(key);
     wire::serialize(&msg)

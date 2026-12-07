@@ -14,7 +14,7 @@ pub struct Config {
     pub app_origin: String,
     /// The trusted broker domain that may issue certs for external secondary emails.
     pub broker_domain: String,
-    /// Path to the persisted Ed25519 keypair (browserid-core StoredKeypair JSON).
+    /// Path to the persisted issuer keypair (an ML-DSA-44 seed, browserid-core StoredKeypair JSON).
     pub key_file: PathBuf,
     /// Path to the persisted shared **mingo-poster** agent keypair (the single
     /// server-side signer key used to post on consenting users' behalf).
@@ -42,6 +42,10 @@ pub struct Config {
     pub agent_provisioning: bool,
     /// Per-account cap on active agent identities (the sybil limit).
     pub agent_quota: usize,
+    /// Email address published as `contact` in the support document: where
+    /// the attester sends notices about `_browserid` record changes. Should
+    /// not be at this IdP's own domain.
+    pub contact: Option<String>,
 }
 
 fn home() -> PathBuf {
@@ -90,6 +94,7 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(5),
+            contact: std::env::var("MINGO_IDP_CONTACT").ok().filter(|c| !c.is_empty()),
         }
     }
 }

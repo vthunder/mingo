@@ -59,10 +59,6 @@ const getObject = (path, id, proof = false) =>
 const listPrefix = (prefix) => api(`/v1/list?prefix=${encodeURIComponent(prefix)}`);
 const listSchema = (schema) => api(`/v1/list?schema=${encodeURIComponent(schema)}`);
 const stateRoot = () => api(`/v1/state-root`);
-// Report whether /sys/dnssec/<domain>'s on-chain proof covers needed_by+margin,
-// returning a freshly-captured RFC 9102 proof (base64url) only when it doesn't.
-const getDnssec = (domain, neededBy, margin) =>
-  api(`/v1/dnssec?domain=${encodeURIComponent(domain)}&needed_by=${neededBy}&margin=${margin}`);
 
 // Decode base64url (no padding) → Uint8Array (the daemon returns the binary
 // proof base64url-encoded so the JSON stays UTF-8 safe).
@@ -210,7 +206,9 @@ function parentId(p) {
 }
 function shortAuthor(ref) {
   if (!ref) return "unknown";
-  if (ref.startsWith("ed25519:")) return ref.slice(8, 16) + "…";
+  // A typed key (`<algorithm>:<hex>`): show the start of the key.
+  const key = /^(mldsa44|rsa3072-pss-sha256):([0-9a-f]{8})/.exec(ref);
+  if (key) return key[2] + "…";
   // Every identity here is <handle>@mingo.place — show just the handle.
   const at = ref.indexOf("@");
   if (at > 0 && ref.endsWith(`@${CONFIG.domain}`)) return ref.slice(0, at);
@@ -837,64 +835,13 @@ function sbo() {
   return sboP;
 }
 
-// De-dupes concurrent /sys/dnssec refreshes within a session (all mingo writes
-// share the mingo.place domain, so one refresh covers everyone in flight).
-let dnssecRefreshInFlight = null;
-
-// Ensure /sys/dnssec/<domain> carries a proof still valid through now+margin.
-// If not (expired/absent), capture a fresh proof via the daemon and submit it as
-// a KEY-ROOTED write — authorized by the self-authorizing policy (the proof
-// payload proves its own authority), so it lands even though the stale on-chain
-// proof can't attribute an email-rooted write yet. The caller's subsequent
-// email-rooted write then attributes against this fresh proof via the daemon's
-// confirmed+pending overlay. Cheap on the common fresh path (no proof returned).
-async function ensureDnssecFresh(domain) {
-  const now = Math.floor(Date.now() / 1000);
-  const MARGIN = 3600; // 1h headroom for inclusion latency + clock skew
-  let info;
-  try {
-    info = await getDnssec(domain, now, MARGIN);
-  } catch (e) {
-    // The check is best-effort; the daemon is authoritative at submit time.
-    console.warn("dnssec freshness check failed, proceeding:", e.message);
-    return;
-  }
-  if (!info || !info.needs_refresh || !info.proof_b64) return;
-  if (dnssecRefreshInFlight) return dnssecRefreshInFlight;
-  dnssecRefreshInFlight = writeContent({
-    path: "/sys/dnssec/", id: domain, schema: "dnssec.v1",
-    payload: b64urlToBytes(info.proof_b64),
-    contentType: "application/octet-stream",
-    keyRooted: true,
-  }).finally(() => { dnssecRefreshInFlight = null; });
-  return dnssecRefreshInFlight;
-}
-
-// The issuer of a device-model PRESENTATION (access_cert~assertion~warrant~
-// config_cert) — the `iss` of its access cert. Attribution needs an on-chain
-// DNSSEC proof for THIS domain: the email's own domain for a primary IdP
-// (dan@mingo.place → mingo.place) but the BROKER for a fallback-certified
-// email (vthunder@gmail.com → browserid.me). Refreshing the owner's email
-// domain instead would miss the broker's proof entirely.
-function certIssuer(presentation) {
-  try {
-    const accessCert = presentation.split("~")[0];
-    const payload = accessCert.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(payload)).iss || null;
-  } catch { return null; }
-}
-
-// Build → sign → assemble → submit a write. Email-rooted by default (Owner =
-// session email); pass `keyRooted: true` for self-authorizing writes like the
-// /sys/dnssec refresh, which omit Owner so the daemon's L2 gate passes by
-// signing-key match without needing attribution.
-async function writeContent({ path, id, schema, payload, hlc, prev, owner, contentType, keyRooted, action }) {
+// Build → sign → assemble → submit an email-rooted write (Owner = session
+// email). The daemon keeps the issuers' /sys/dnssec evidence fresh at submit.
+async function writeContent({ path, id, schema, payload, hlc, prev, owner, contentType, action }) {
   if (!session.email) { signIn(); return; }
   // Server-side signing (mingo-poster): mingo signs + submits on our behalf, so
-  // no popup. Only for email-rooted content writes — key-rooted self-authorizing
-  // writes (the /sys/dnssec refresh) sign with a throwaway key locally and must
-  // not route through the agent signer.
-  if (posterActive() && !keyRooted) {
+  // no popup.
+  if (posterActive()) {
     try {
       return await submitViaPoster({ path, id, schema, payload, hlc, prev, owner, contentType, action });
     } catch (e) {
@@ -913,7 +860,7 @@ async function writeContent({ path, id, schema, payload, hlc, prev, owner, conte
   const wasm = await sbo();
   const spec = {
     action: action || "", path, id,
-    public_key: "ed25519:" + "00".repeat(32), // set by whichever signer runs
+    public_key: "rsa3072-pss-sha256:" + "00".repeat(384), // set by whichever signer runs
     content_schema: schema,
     payload: Array.from(payload),
     hlc: hlc || `${Date.now()}.0`,
@@ -921,30 +868,9 @@ async function writeContent({ path, id, schema, payload, hlc, prev, owner, conte
   };
   if (contentType) spec.content_type = contentType;
 
-  // Self-authorizing writes (a /sys/dnssec proof: policy grants create/update to
-  // anyone and the proof attests its own domain) need NO identity — sign with a
-  // throwaway ephemeral key. The effective owner is just that key; the on-chain
-  // proof + policy authorize the write. So we never route it through the broker
-  // signer (which rightly refuses to sign an unowned write as the user).
-  if (keyRooted) {
-    return submitWire(await signLocalAndAssemble(wasm, spec));
-  }
-
   // Email-rooted write: sign with the broker's cert-bound key for the identity.
   spec.owner = owner || session.email;
   const res = await signEnvelope(session.email, spec, CONFIG.dbAudience);
-  // Ensure the CERT ISSUER's on-chain DNSSEC proof is valid through inclusion so
-  // attribution resolves — the issuer (from the just-signed cert) is the email's
-  // own domain for a primary, but the BROKER for a fallback-certified email, so
-  // we post /sys/dnssec/<issuer>, not /sys/dnssec/<email-domain>.
-  const issuer = certIssuer(res.cert) || (owner || session.email).split("@")[1];
-  if (issuer) await ensureDnssecFresh(issuer);
-  // The WARRANT's status list is signed by the broker (its registry), and the
-  // daemon verifies it against the broker's DNSSEC-proven key from
-  // /sys/dnssec/<broker> — keep that evidence fresh too, not just the cert
-  // issuer's, or revocation checks fail closed when the proof's RRSig lapses.
-  const brokerHost = new URL(CONFIG.broker).hostname;
-  if (brokerHost && brokerHost !== issuer) await ensureDnssecFresh(brokerHost);
   const bound = { ...spec, public_key: res.pubkey, auth_cert: res.cert };
   try {
     return await submitWire(wasm.assembleWire(bound, res.signature));
@@ -960,19 +886,6 @@ async function writeContent({ path, id, schema, payload, hlc, prev, owner, conte
     }
     throw e;
   }
-}
-
-// Sign a self-authorizing (unowned) envelope with a throwaway Ed25519 key and
-// return the assembled wire. Used for /sys/dnssec proof writes: no identity is
-// asserted (no Owner, no Auth-Cert) — the on-chain proof authorizes it.
-async function signLocalAndAssemble(wasm, spec) {
-  const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, "0")).join("");
-  const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign"]);
-  const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
-  const bound = { ...spec, public_key: "ed25519:" + hex(rawPub) };
-  const bytes = wasm.signingBytes(bound);
-  const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, kp.privateKey, bytes));
-  return wasm.assembleWire(bound, hex(sig));
 }
 
 // ---------------------------------------------------------------------------
@@ -2239,7 +2152,7 @@ async function renderReceipt(item, body) {
   // Delegated: the CONFIG cert vouches for the author (it signed the warrant).
   // Direct: the ACCESS cert certifies the author + the signing key.
   const authorCert = delegated ? pres?.config : (pres ? pres.access : null);
-  const authorKey = delegated ? (authorCert?.["public-key"]?.publicKey || "") : wireKey;
+  const authorKey = delegated ? (authorCert?.["public-key"] || "") : wireKey;
   parts.push(rSection("Author",
     `<div><strong>${esc(author)}</strong></div>` +
     (authorKey ? `<div class="tiny">identity key ${copyable(authorKey, 16, 6)}</div>` : "") +

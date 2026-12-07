@@ -26,8 +26,9 @@ async fn main() -> anyhow::Result<()> {
     let keypair = load_or_generate_keypair(&config.key_file)?;
     tracing::info!(
         domain = %config.domain,
-        pubkey = %keypair.public_key().to_base64(),
-        "mingo-idp key loaded (this must match _browserid.{} TXT)",
+        key_id = %keypair.public_key().key_id(),
+        record = %format!("v=browserid2; key={}", keypair.public_key().key_hash()),
+        "mingo-idp key loaded (`record` must be the _browserid.{} TXT)",
         config.domain
     );
     if config.agent_provisioning {
@@ -40,7 +41,7 @@ async fn main() -> anyhow::Result<()> {
     )?;
     tracing::info!(
         agent = %format!("mingo-poster@{}", config.domain),
-        pubkey = %poster_key.public_key().to_base64(),
+        key_id = %poster_key.public_key().key_id(),
         "mingo-poster agent key loaded"
     );
     let store = Store::open(&config.db_path)?;

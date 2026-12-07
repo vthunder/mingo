@@ -30,6 +30,7 @@ fn test_config(domain: String) -> Config {
         allow_http_verify: true,
         agent_provisioning: false,
         agent_quota: 5,
+        contact: None,
     }
 }
 
@@ -72,7 +73,7 @@ async fn issue(
         .post(format!("{base}/agent_device_cert"))
         .header("cookie", cookie)
         .json(&json!({
-            "agent_pubkey": { "algorithm": "Ed25519", "publicKey": pubkey },
+            "agent_pubkey": pubkey,
             "agent_email": agent_email,
             "holder": holder,
         }))
@@ -89,7 +90,7 @@ async fn signs_self_and_subaddress_with_passthrough_holder() {
     let (base, state, idp_kp) = start().await;
     let cookie = session_with_handle(&state, "dan@example.com", "dan");
     let agent_kp = KeyPair::generate();
-    let pubkey = agent_kp.public_key().to_base64();
+    let pubkey = agent_kp.public_key().to_typed();
 
     // As-you: the handle identity itself.
     let (status, body) = issue(&base, &cookie, "dan@mingo.place", &pubkey, "svcpfx.poster1").await;
@@ -112,7 +113,7 @@ async fn signs_self_and_subaddress_with_passthrough_holder() {
 async fn refuses_foreign_identities_and_missing_holder() {
     let (base, state, _idp) = start().await;
     let cookie = session_with_handle(&state, "dan@example.com", "dan");
-    let pubkey = KeyPair::generate().public_key().to_base64();
+    let pubkey = KeyPair::generate().public_key().to_typed();
 
     // Someone else's handle.
     let (status, _) = issue(&base, &cookie, "alice@mingo.place", &pubkey, "svc.h").await;

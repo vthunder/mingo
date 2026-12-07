@@ -192,8 +192,8 @@
             credentials: 'same-origin',
             headers: { 'content-type': 'application/json', accept: 'application/json' },
             body: JSON.stringify(Object.assign({
-              device_pubkey: { algorithm: 'Ed25519', publicKey: params.user_device_pubkey },
-              config_pubkey: { algorithm: 'Ed25519', publicKey: params.user_config_pubkey }
+              device_pubkey: params.user_device_pubkey,
+              config_pubkey: params.user_config_pubkey
             }, params.user_holder ? { holder: params.user_holder } : {}))
           }).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
             .then(function (res) {
@@ -209,7 +209,7 @@
             credentials: 'same-origin',
             headers: { 'content-type': 'application/json', accept: 'application/json' },
             body: JSON.stringify({
-              agent_pubkey: { algorithm: 'Ed25519', publicKey: params.agent_pubkey },
+              agent_pubkey: params.agent_pubkey,
               agent_email: agentEmail,
               holder: params.holder
             })
@@ -244,8 +244,8 @@
           credentials: 'same-origin',
           headers: { 'content-type': 'application/json', accept: 'application/json' },
           body: JSON.stringify(Object.assign({
-            device_pubkey: { algorithm: 'Ed25519', publicKey: params.device_pubkey },
-            config_pubkey: { algorithm: 'Ed25519', publicKey: params.config_pubkey }
+            device_pubkey: params.device_pubkey,
+            config_pubkey: params.config_pubkey
           }, holder ? { holder: holder } : {}))
         }).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); });
       }

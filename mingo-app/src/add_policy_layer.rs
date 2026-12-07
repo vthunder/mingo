@@ -166,7 +166,7 @@ pub fn run(args: &AddPolicyLayerArgs) -> Result<()> {
 
     let sys_key = load_signing_key_file(&expand_tilde(&args.sys_key_file))
         .with_context(|| format!("loading sys key {}", args.sys_key_file))?;
-    let sys_owner = format!("ed25519:{}", hex::encode(sys_key.public_key().bytes));
+    let sys_owner = sys_key.public_key().to_string();
     let payload = serde_json::to_vec(&merged).context("serializing merged policy")?;
 
     // KEY-ROOTED update, exactly as `set_root_admin` does: Owner preserved from

@@ -53,12 +53,17 @@ enum Commands {
         /// daemon's [checkpoint] key_file.
         #[arg(long, default_value = "checkpoint-key.json")]
         checkpoint_key_out: String,
-        /// Self-certifying Mode B: path to the domain's `_browserid.<domain>` DNSSEC
-        /// chain (RFC 4034 wire). Seeded at /sys/dnssec/<domain> and referenced by
-        /// domain.v1 (`Auth-Evidence: ref:`). Use with --domain-key-file set to the
-        /// `_browserid` provider key. Omit for plain Mode B.
+        /// Self-certifying Mode B: path to the domain's `dnssec.v2` evidence (JSON:
+        /// anchor, chain, issuer keys). Seeded at /sys/dnssec/<domain> and referenced
+        /// by domain.v1 (`Auth-Evidence: ref:`). Use with --domain-key-file set to an
+        /// issuer key the `_browserid` record lists. Omit for plain Mode B.
         #[arg(long)]
         dnssec_evidence: Option<String>,
+        /// An attester key to pin at /sys/trust/attester, as a typed key
+        /// (`mldsa44:<base64url>`). Repeat for more than one. With none, no
+        /// attester is pinned.
+        #[arg(long = "attester-key")]
+        attester_keys: Vec<String>,
         /// File to write the signed wire batch to.
         #[arg(long, default_value = "genesis.wire")]
         out: String,
@@ -365,8 +370,23 @@ fn main() -> Result<()> {
             checkpoint_key,
             checkpoint_key_out,
             dnssec_evidence,
+            attester_keys,
             out,
         } => {
+            let attester_keys = attester_keys
+                .iter()
+                .map(|k| {
+                    let key = browserid_core::PublicKey::parse(k)
+                        .map_err(|e| anyhow::anyhow!("--attester-key: {e}"))?;
+                    if key.algorithm() != browserid_core::Algorithm::MlDsa44 {
+                        anyhow::bail!("--attester-key: an attester key is mldsa44");
+                    }
+                    Ok(key)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if attester_keys.is_empty() {
+                eprintln!("warning: no --attester-key; this genesis pins no attester");
+            }
             let sys_alias = keyring.resolve_alias(key.as_deref())?;
             let sys_key = keyring.get_signing_key(&sys_alias)?;
             // Domain key: a transient file (browserid StoredKeypair seed — e.g. the
@@ -458,6 +478,7 @@ fn main() -> Result<()> {
                 &communities,
                 created_at,
                 dnssec_bytes.as_deref(),
+                &attester_keys,
             );
             std::fs::write(&out, &wire).with_context(|| format!("writing {out}"))?;
 

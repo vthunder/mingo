@@ -47,10 +47,19 @@ pub type Shared = Arc<AppState>;
 // --------------------------------------------------------------------------
 // GET /.well-known/browserid
 // --------------------------------------------------------------------------
-pub async fn well_known(State(_st): State<Shared>) -> Json<serde_json::Value> {
+pub async fn well_known(State(st): State<Shared>) -> Json<serde_json::Value> {
     // Device-cert conformance: batch issuance (session-authed), the headless
     // mint, and the browser-facing device-authorization popup page.
-    let doc = SupportDocument::new()
+    //
+    // `keys` is the issuer key (protocol v2 §3.1): the `_browserid` record
+    // holds only its hash, so a verifier reads the key here and checks it
+    // against the authenticated record. `contact` is where the attester
+    // sends notices about changes to that record.
+    let mut doc = SupportDocument::new().with_keys(vec![st.keypair.public_key()]);
+    if let Some(contact) = &st.config.contact {
+        doc = doc.with_contact(contact.clone());
+    }
+    let doc = doc
         .with_device_cert("/device_cert")
         .with_access_cert("/access/mint")
         .with_device_authorization("/device-authorize");
@@ -195,16 +204,8 @@ pub async fn claim_handle(
     }))
 }
 
-// --------------------------------------------------------------------------
-// Shared pubkey JSON shape ({ algorithm, publicKey }) — used by the device-cert
-// issuance endpoints (src/device.rs).
-// --------------------------------------------------------------------------
-#[derive(Deserialize)]
-pub struct PubKeyJson {
-    pub algorithm: String,
-    #[serde(rename = "publicKey")]
-    pub public_key: String,
-}
+// A public key on the wire is a typed key string (`<algorithm>:<base64url>`).
+pub type PubKeyJson = String;
 
 // --------------------------------------------------------------------------
 // POST /admin/seed  (X-Admin-Token)  { external_email, handle }  ->  { email }
