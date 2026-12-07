@@ -517,3 +517,59 @@ mod tests {
         );
     }
 }
+
+// --------------------------------------------------------------------------
+// GET / — the web app's page, told where this deployment lives
+// --------------------------------------------------------------------------
+
+/// The broker script address written in `mingo-web/index.html`.
+const PAGE_BROKER_SCRIPT: &str = "https://browserid.me/include.js";
+
+/// The web app has the production addresses built in. Serve its page with
+/// this deployment's own (daemon, broker, identity domain, database), so a
+/// deployment that is not production does not read and sign in at production.
+pub fn spa_page(config: &Config, page: &str) -> String {
+    let broker = crate::poster::origin_for(&config.broker_domain);
+    let settings = serde_json::json!({
+        "daemon": config.daemon_url,
+        "broker": broker,
+        "domain": config.domain,
+        "dbAudience": config.sbo_db_audience,
+    })
+    .to_string()
+    // Inside a <script> element: never let a value close it.
+    .replace('<', "\\u003c");
+    let script = format!("{broker}/include.js");
+    page.replace(
+        &format!("<script src=\"{PAGE_BROKER_SCRIPT}\"></script>"),
+        &format!("<script>window.MINGO_CONFIG = {settings};</script>\n  <script src=\"{script}\"></script>"),
+    )
+}
+
+pub async fn spa_index(State(st): State<Shared>) -> Result<axum::response::Html<String>, AppError> {
+    let page = tokio::fs::read_to_string(st.config.spa_dir.join("index.html"))
+        .await
+        .map_err(|e| AppError::Internal(format!("web app page: {e}")))?;
+    Ok(axum::response::Html(spa_page(&st.config, &page)))
+}
+
+#[cfg(test)]
+mod spa_page_tests {
+    use super::*;
+
+    #[test]
+    fn the_page_carries_this_deployments_addresses() {
+        let mut config = Config::from_env();
+        config.domain = "mingo.example.com".into();
+        config.broker_domain = "id.example.com".into();
+        config.daemon_url = "https://da.example.com".into();
+        config.sbo_db_audience = "sbo+raw://local:x:1/".into();
+        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../mingo-web/index.html")).unwrap();
+        let out = spa_page(&config, &page);
+        assert!(!out.contains("browserid.me"), "the production broker is still in the page");
+        assert!(out.contains("<script src=\"https://id.example.com/include.js\"></script>"));
+        assert!(out.contains("\"domain\":\"mingo.example.com\""));
+        assert!(out.contains("\"daemon\":\"https://da.example.com\""));
+        assert!(out.contains("\"dbAudience\":\"sbo+raw://local:x:1/\""));
+    }
+}

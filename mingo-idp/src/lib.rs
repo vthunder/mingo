@@ -40,6 +40,8 @@ pub fn build_router(state: Shared, static_dir: &Path, spa_dir: &Path) -> Router 
         );
     Router::new()
         .route("/.well-known/browserid", get(routes::well_known))
+        .route("/", get(routes::spa_index))
+        .route("/index.html", get(routes::spa_index))
         .route(
             "/session/from-presentation",
             post(routes::session_from_presentation),
