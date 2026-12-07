@@ -495,6 +495,7 @@ fn submit(ctx: &Ctx, wire_bytes: &[u8], label: &str) -> Result<Submitted> {
         .client
         .post(format!("{}/v1/submit", ctx.daemon.trim_end_matches('/')))
         .header("Content-Type", "application/octet-stream")
+        .headers(crate::daemon_auth())
         .body(wire_bytes.to_vec())
         .send()
         .with_context(|| format!("submitting {label}"))?;

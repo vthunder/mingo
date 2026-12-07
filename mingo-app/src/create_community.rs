@@ -91,6 +91,7 @@ fn submit(client: &reqwest::blocking::Client, args: &CreateCommunityArgs, batch:
         .post(format!("{}/v1/submit", args.daemon.trim_end_matches('/')))
         .query(&[("repo", &args.repo)])
         .header("Content-Type", "application/octet-stream")
+        .headers(crate::daemon_auth())
         .body(batch)
         .send()
         .with_context(|| what.to_string())?;

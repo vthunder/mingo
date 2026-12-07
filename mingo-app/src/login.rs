@@ -460,6 +460,7 @@ pub fn post(args: &PostArgs) -> Result<()> {
     let resp = client
         .post(format!("{}/v1/submit", args.daemon.trim_end_matches('/')))
         .header("Content-Type", "application/octet-stream")
+        .headers(crate::daemon_auth())
         .body(wire_bytes)
         .send()
         .context("submitting write")?;

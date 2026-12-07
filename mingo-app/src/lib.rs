@@ -23,3 +23,16 @@ pub mod livetest;
 pub mod login;
 pub mod seed;
 pub mod set_root_admin;
+
+/// Headers that admit this CLI to a public daemon's `/v1/submit`: a bearer
+/// token from `MINGO_DAEMON_TOKEN`, when set. A public sbo daemon refuses a
+/// submit that carries neither an allowlisted `Origin` nor one of its tokens.
+pub fn daemon_auth() -> reqwest::header::HeaderMap {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Ok(token) = std::env::var("MINGO_DAEMON_TOKEN") {
+        if let Ok(value) = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", token.trim())) {
+            headers.insert(reqwest::header::AUTHORIZATION, value);
+        }
+    }
+    headers
+}
