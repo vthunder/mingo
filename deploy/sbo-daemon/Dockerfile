@@ -36,7 +36,7 @@ WORKDIR /src
 
 # Planner: clone the pinned source and distill the dependency graph to recipe.json.
 FROM chef AS planner
-ARG SBO_REV=589e162
+ARG SBO_REV=6e36b53730c9ef8426b7187c46e56eab442a1436
 # vendor/ always exists (empty for an sbo rev without one) so the build stage
 # can copy it unconditionally; see the cook step below.
 RUN git clone https://github.com/vthunder/sbo . \
@@ -47,7 +47,7 @@ RUN cargo chef prepare --recipe-path recipe.json
 # Builder: cook deps (cached image layer, invalidated only by recipe.json), then
 # build the daemon against the real source (only changed workspace crates rebuild).
 FROM chef AS build
-ARG SBO_REV=589e162
+ARG SBO_REV=6e36b53730c9ef8426b7187c46e56eab442a1436
 COPY --from=planner /src/recipe.json recipe.json
 # sbo patches crates-io deps with local copies under vendor/ ([patch.crates-io]
 # dnssec-prover = { path = "vendor/dnssec-prover" }, outside its workspace).

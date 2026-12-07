@@ -2017,7 +2017,7 @@ checksum = "28d3b2b1366ec20994f1fd18c3c594f05c5dd4bc44d8bb0c1c632c8d6829481f"
 [[package]]
 name = "sbo-core"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/sbo?rev=589e1629c88fbf9dd02c9425ac80523a6c78ef40#589e1629c88fbf9dd02c9425ac80523a6c78ef40"
+source = "git+https://github.com/vthunder/sbo?rev=6e36b53730c9ef8426b7187c46e56eab442a1436#6e36b53730c9ef8426b7187c46e56eab442a1436"
 dependencies = [
  "base64",
  "browserid-core",
@@ -2040,7 +2040,7 @@ dependencies = [
 [[package]]
 name = "sbo-crypto"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/sbo?rev=589e1629c88fbf9dd02c9425ac80523a6c78ef40#589e1629c88fbf9dd02c9425ac80523a6c78ef40"
+source = "git+https://github.com/vthunder/sbo?rev=6e36b53730c9ef8426b7187c46e56eab442a1436#6e36b53730c9ef8426b7187c46e56eab442a1436"
 dependencies = [
  "hex",
  "serde",
@@ -2050,7 +2050,7 @@ dependencies = [
 [[package]]
 name = "sbo-types"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/sbo?rev=589e1629c88fbf9dd02c9425ac80523a6c78ef40#589e1629c88fbf9dd02c9425ac80523a6c78ef40"
+source = "git+https://github.com/vthunder/sbo?rev=6e36b53730c9ef8426b7187c46e56eab442a1436#6e36b53730c9ef8426b7187c46e56eab442a1436"
 dependencies = [
  "serde",
 ]
@@ -2125,15 +2125,15 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.145"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "402a6f66d8c709116cf22f558eab210f5a50187f702eb4d7e5ef38d9a7f1c79c"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
- "ryu",
  "serde",
  "serde_core",
+ "zmij",
 ]
 
 [[package]]
@@ -3300,3 +3300,9 @@ dependencies = [
  "quote",
  "syn 2.0.111",
 ]
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
