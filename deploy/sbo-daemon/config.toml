@@ -79,8 +79,11 @@ snapshots_dir = "/data/snapshots"
 # LIVE (2026-07-09): attestor2 claimed key-rooted on-chain at block 3592043
 # (owner ed25519:a7cfa800…, attributed to attestor2@mingo.place). Key injected
 # via SBO_ATTEST_KEY (dokku config); entrypoint writes /data/attest-key.json.
+# OFF since the 2026-12 protocol v2 regenesis: the new genesis has no
+# attestor name, and the old one's key was a v1 key. To bring it back, give a
+# name to a new key on the chain first.
 [attest]
-enabled = true
+enabled = false
 key_file = "/data/attest-key.json"
 attestor = "attestor2"   # a /sys/names name DISTINCT from sys-checkpointer; MUST be the resolved controller of the key
 
