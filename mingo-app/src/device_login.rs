@@ -269,10 +269,7 @@ mod tests {
 
         let stored = StoredDeviceLogin {
             credential: Some(DeviceCredential {
-                device_key: base64::Engine::encode(
-                    &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-                    device.secret_bytes(),
-                ),
+                device_key: browserid_agent::stored_key(&device),
                 agent_device_cert: device_cert.encoded().to_string(),
                 idp: "https://mingo.place".into(),
                 access_mint: None,
@@ -359,10 +356,7 @@ mod tests {
 
         let stored = StoredDeviceLogin {
             credential: Some(DeviceCredential {
-                device_key: base64::Engine::encode(
-                    &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-                    device.secret_bytes(),
-                ),
+                device_key: browserid_agent::stored_key(&device),
                 agent_device_cert: device_cert.encoded().to_string(),
                 idp: "https://mingo.place".into(),
                 access_mint: None,
