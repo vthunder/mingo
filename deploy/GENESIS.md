@@ -1,4 +1,40 @@
-# Mingo genesis record — regenesis v6 (2026-09-18)
+# Mingo genesis record — protocol v2 regenesis (2026-12-07)
+
+**Canonical identity:** `avail:turing:506:4244059:sha256:6a16cccd43ededb38fdf0f9cb92a15abc06d71f46cf94b90d901b17866317e5b`
+
+| Field | Value |
+|---|---|
+| Chain, app | `avail:turing`, app 506 |
+| Genesis block | 4244059 (block hash `0xa2851cd4b69d08e1b036765c297964a2c9eff29cf9809b3282e07769ff7de533`) |
+| Genesis hash | `sha256:6a16cccd43ededb38fdf0f9cb92a15abc06d71f46cf94b90d901b17866317e5b` |
+| TurboDA submission | `f1fd0996-edc8-4e21-a5bf-096fc45cfac8` |
+| Mode | domain-certified (`mingo.place`), evidence anchored by the attester |
+| Domain key | the mingo IdP's issuer key (`MINGO_IDP_SECRET`) |
+| sys key | new ML-DSA-44 key; backup `~/secure-backup/mingo-sys-v2.key`, keyring `~/secure-backup/v2-keyring` |
+| Machine names | `sys-checkpointer`, `sys-node` (keys in the `sbo-daemon` app's settings) |
+| Build inputs | `~/secure-backup/mingo-genesis-v2/` |
+
+All earlier keys (Ed25519) and all earlier content are gone: protocol v2
+replaces keys, it does not convert them. The daemon takes the anchor from
+its settings (`SBO_GENESIS_BLOCK`, `SBO_GENESIS_HASH`; see
+`deploy/sbo-daemon/entrypoint.sh`).
+
+browserid-pay's policy layer and `/sys/contribution` were re-applied the
+same day (blocks 4244068 and 4244070), signed by the new sys key.
+
+## DNS record (`_sbo.mingo.place`)
+
+```
+_sbo.mingo.place.  IN  TXT  "v=sbo1 repo=sbo+raw://avail:turing:506@4244059/ genesis=sha256:6a16cccd43ededb38fdf0f9cb92a15abc06d71f46cf94b90d901b17866317e5b node=https://da.sandmill.org"
+```
+
+How it was built: browserid-ng
+`docs/plans/2026-12-06-cutover-operator-instructions.md`, "Production
+runbook". Everything below is the protocol v1 history.
+
+---
+
+# Historical — regenesis v6 (2026-09-18)
 
 **v6 canonical identity:** `avail:turing:506:3899192:sha256:fb64dc3b5f869041db99546f93cf777671a6f473856e77b6676146590902f652`
 (sys, domain and checkpointer keys UNCHANGED from v5 — admin identity and the
