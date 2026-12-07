@@ -22,8 +22,13 @@ FROM rust:1.93.1-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac
 RUN cargo install cargo-chef --locked
 WORKDIR /src
 
+# Only what cargo reads. A change to the web app, the static pages, docs or
+# deploy files then leaves every Rust layer cached.
 FROM chef AS planner
-COPY . .
+COPY Cargo.toml Cargo.lock ./
+COPY mingo-app mingo-app
+COPY mingo-idp/Cargo.toml mingo-idp/Cargo.toml
+COPY mingo-idp/src mingo-idp/src
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS build
@@ -36,7 +41,10 @@ COPY --from=planner /src/recipe.json recipe.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     cargo chef cook --release -p mingo-idp --recipe-path recipe.json
-COPY . .
+COPY Cargo.toml Cargo.lock ./
+COPY mingo-app mingo-app
+COPY mingo-idp/Cargo.toml mingo-idp/Cargo.toml
+COPY mingo-idp/src mingo-idp/src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     cargo build --release -p mingo-idp \

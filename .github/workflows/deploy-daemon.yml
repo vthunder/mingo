@@ -60,8 +60,9 @@ jobs:
           # Persist the cargo-chef cook (dependency) layer across runs. Unlike the
           # dokku host, GitHub retains this cache — so only changed workspace
           # crates recompile on subsequent builds.
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # The release-candidate image job built this already; same scope.
+          cache-from: type=gha,scope=sbo-daemon
+          cache-to: type=gha,mode=max,scope=sbo-daemon
 
       - name: Join the tailnet (the host's SSH is not reachable from the internet)
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4

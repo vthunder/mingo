@@ -46,8 +46,11 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 # Builder: cook deps (cached image layer, invalidated only by recipe.json), then
 # build the daemon against the real source (only changed workspace crates rebuild).
+# No ARG SBO_REV in this stage: a build argument is part of the cache key of
+# every RUN after it, so declaring it here re-cooked the whole dependency
+# tree (about 10 minutes) on every pin bump, even when recipe.json had not
+# changed. The source arrives from the planner stage.
 FROM chef AS build
-ARG SBO_REV=7cf201db3d18604e9221ee3a6a7bc587873b2415
 COPY --from=planner /src/recipe.json recipe.json
 # sbo patches crates-io deps with local copies under vendor/ ([patch.crates-io]
 # dnssec-prover = { path = "vendor/dnssec-prover" }, outside its workspace).

@@ -1,0 +1,8 @@
+# Keeps the build context small and stable: none of this goes into an image.
+.git
+.github
+.beans
+.beans.yml
+docs
+target
+**/.DS_Store

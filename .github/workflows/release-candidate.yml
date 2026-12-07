@@ -129,10 +129,12 @@ jobs:
           # Read the deploy workflow's cache (default scope) and this job's
           # own; write only this job's, so a branch run never overwrites the
           # cache the deploy relies on.
-          cache-from: |
-            type=gha
-            type=gha,scope=rc-${{ matrix.app }}
-          cache-to: type=gha,mode=max,scope=rc-${{ matrix.app }}
+          # One cache scope per image, shared with its deploy workflow, so
+          # the deploy's build is a cache hit: each image is compiled once
+          # per release. (Both deploys used to write the default scope and
+          # replaced each other's cache.)
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
       - name: start offline and probe
         env:
           APP_ENV: ${{ matrix.env }}
