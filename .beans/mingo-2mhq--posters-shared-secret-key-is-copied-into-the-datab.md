@@ -1,11 +1,11 @@
 ---
 # mingo-2mhq
 title: Poster's shared secret key is copied into the database once per enabling user
-status: todo
+status: completed
 type: bug
 priority: normal
 created_at: 2026-12-06T21:12:17Z
-updated_at: 2026-12-06T21:12:17Z
+updated_at: 2026-12-07T08:04:16Z
 ---
 
 Found 2026-12-06 during the key-algorithm survey (browserid-ng docs/plans/2026-12-06-key-agility-and-attester-design-sketch.md).
@@ -30,7 +30,11 @@ The schema comment at mingo-idp/src/store.rs:115-118 says each enable generates 
 
 ## To decide
 
-- [ ] Either generate a per-user device key as the comment describes, or stop storing the seed and read the poster key from process state.
-- [ ] Purge the stored seeds once fixed, and rotate the poster key.
+- [x] Either generate a per-user device key as the comment describes, or stop storing the seed and read the poster key from process state.
+- [x] Purge the stored seeds once fixed, and rotate the poster key.
 
 The planned key-algorithm cutover replaces the poster key and purges both tables anyway; fix the storage as part of that work or before it.
+
+## Summary of Changes
+
+Fixed on the v2 branch (2026-12-07). The poster key is read from process state; `device_seed` is no longer written, and existing copies are set to NULL when the database opens. The column stays so old databases open. The poster key itself is replaced at the v2 cutover.

@@ -185,7 +185,7 @@ async fn enable_then_poll_stores_the_device_credential() {
     let uri = body["verification_uri"].as_str().unwrap();
     assert!(uri.contains("provision="), "one-approval URL: {uri}");
     let pending = state.store.get_poster_pending(account_id).unwrap().unwrap();
-    assert!(pending.device_seed.is_some(), "pending row holds the device seed");
+    assert_eq!(pending.user_email, USER);
 
     // Poll: the stub broker approves instantly; one pickup stores everything.
     let body: Value = client
@@ -206,7 +206,7 @@ async fn enable_then_poll_stores_the_device_credential() {
     assert_eq!(w.holder.as_deref(), Some("svc.mingo-poster"));
     assert_eq!(w.idp.as_deref(), Some("https://mingo.place"));
     assert!(w.warrant.contains('~'), "stored grant is warrant~config_cert");
-    assert!(w.device_seed.is_some() && w.device_cert.is_some());
+    assert!(w.device_cert.is_some());
     assert!(state.store.get_poster_pending(account_id).unwrap().is_none());
 
     // Status flips to enabled.

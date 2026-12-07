@@ -34,7 +34,6 @@ use std::time::Duration as StdDuration;
 use anyhow::Result;
 use axum::extract::State;
 use axum::Json;
-use base64::Engine as _;
 use browserid_agent::{DeviceAgent, DeviceCredential};
 use browserid_core::device::{DeviceCert, Holder, Purpose, Warrant};
 use sbo_core::crypto::{ContentHash, Signature, SigningKey};
@@ -236,7 +235,7 @@ pub async fn enable(
 
     let now = chrono::Utc::now().timestamp();
     if let Some(p) = st.store.get_poster_pending(account_id)? {
-        if let (Some(uri), Some(_)) = (p.verification_uri, p.device_seed) {
+        if let Some(uri) = p.verification_uri {
             if p.user_email == user_email && p.expires_at > now + 60 {
                 return Ok(Json(serde_json::json!({ "verification_uri": uri })));
             }
@@ -268,15 +267,12 @@ pub async fn enable(
         }),
     )
     .await?;
-    let seed_b64 =
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(st.poster_key.secret_bytes());
     st.store.set_poster_pending(
         account_id,
         &user_email,
         &resp.code,
         &resp.verification_uri_complete,
         now + resp.expires_in,
-        &seed_b64,
     )?;
     Ok(Json(
         serde_json::json!({ "verification_uri": resp.verification_uri_complete }),
@@ -293,11 +289,6 @@ pub async fn poll(
     let account_id = require_session(&st, &cookies)?;
     let Some(pending) = st.store.get_poster_pending(account_id)? else {
         return Ok(Json(serde_json::json!({ "status": "none" })));
-    };
-    let Some(seed_b64) = pending.device_seed.clone() else {
-        // Classic-era pending row — not resumable on the device model.
-        st.store.clear_poster_pending(account_id)?;
-        return Ok(Json(serde_json::json!({ "status": "expired" })));
     };
     let broker_origin = origin_for(&st.config.broker_domain);
     let (http_status, body) = post_json_raw(
@@ -348,7 +339,6 @@ pub async fn poll(
                 tail,
                 &wc.audience,
                 wc.exp,
-                &seed_b64,
                 &device_cert,
                 POSTER_HOLDER,
                 &idp,
@@ -410,7 +400,7 @@ pub async fn status(
     // A pre-`as:` grant is reported as not enabled so the UI offers re-enabling
     // (its writes would author as the poster and fail the user's ownership).
     let enabled = w.as_ref().is_some_and(|w| {
-        w.expires_at > now && w.device_seed.is_some() && warrant_authors_as(&w.warrant, &user_email)
+        w.expires_at > now && w.device_cert.is_some() && warrant_authors_as(&w.warrant, &user_email)
     });
     Ok(Json(serde_json::json!({
         "enabled": enabled,
@@ -473,9 +463,7 @@ pub async fn submit(
             "mingo-poster authorization expired — re-enable".into(),
         ));
     }
-    let (Some(seed), Some(cert_jws), Some(idp)) =
-        (w.device_seed.clone(), w.device_cert.clone(), w.idp.clone())
-    else {
+    let (Some(cert_jws), Some(idp)) = (w.device_cert.clone(), w.idp.clone()) else {
         return Err(AppError::BadRequest(
             "mingo-poster needs re-enabling on the current authorization model".into(),
         ));
@@ -497,7 +485,9 @@ pub async fn submit(
     // the credential's IdP, get back `access~assertion~warrant~config` plus
     // the access key seed for envelope signing.
     let credential = DeviceCredential {
-        device_key: seed,
+        // The poster's one key lives in process state (its key file), never
+        // in the database (mingo-2mhq).
+        device_key: browserid_agent::stored_key(&st.poster_key),
         agent_device_cert: cert_jws,
         idp,
         access_mint: w.access_mint.clone(),
