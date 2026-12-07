@@ -25,6 +25,8 @@ block_time_ms = 2000
 
 [http]
 bind = "0.0.0.0:5000"
+# Behind dokku's nginx, which overwrites X-Forwarded-For: limit per caller.
+forwarded_for = true
 
 [node]
 key_file = "/data/node-key.json"

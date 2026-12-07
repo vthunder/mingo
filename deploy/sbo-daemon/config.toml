@@ -92,3 +92,10 @@ attestor = "attestor2"   # a /sys/names name DISTINCT from sys-checkpointer; MUS
 # the file from SBO_NODE_KEY.
 [node]
 key_file = "/data/node-key.json"
+
+# The daemon is public (SBO_HTTP_BIND=0.0.0.0:5000): any caller may read and
+# submit, bounded by per-source rate limits. It is reachable only through
+# dokku's nginx, which overwrites X-Forwarded-For, so the limits count the
+# caller's address; without this every caller would share one budget.
+[http]
+forwarded_for = true

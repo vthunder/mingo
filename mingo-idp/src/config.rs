@@ -26,10 +26,6 @@ pub struct Config {
     pub sbo_db_audience: String,
     /// Base URL of the sbo daemon that accepts writes (`/v1/submit`).
     pub daemon_url: String,
-    /// Bearer token for the daemon's `/v1/submit` (`MINGO_DAEMON_TOKEN`). A
-    /// public daemon admits a non-browser caller only with one of its
-    /// `bearer_tokens`.
-    pub daemon_token: Option<String>,
     /// Path to the SQLite store.
     pub db_path: PathBuf,
     /// Directory holding the IdP's own static assets (provision/auth pages + shims).
@@ -76,7 +72,6 @@ impl Config {
                 .unwrap_or_else(|_| sbo.join("mingo-poster-key.json")),
             sbo_db_audience: env_or("MINGO_SBO_DB_AUDIENCE", "sbo+raw://avail:turing:506/"),
             daemon_url: env_or("MINGO_DAEMON_URL", "https://da.sandmill.org"),
-            daemon_token: std::env::var("MINGO_DAEMON_TOKEN").ok().filter(|t| !t.is_empty()),
             db_path: std::env::var("MINGO_IDP_DB")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| sbo.join("mingo-idp.sqlite")),

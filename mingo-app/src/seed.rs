@@ -1154,7 +1154,6 @@ fn submit(
         let resp = client
             .post(format!("{}/v1/submit", daemon.trim_end_matches('/')))
             .header("Content-Type", "application/octet-stream")
-            .headers(crate::daemon_auth())
             .body(wire_bytes.to_vec())
             .send()
             .with_context(|| format!("submitting {label}"))?;

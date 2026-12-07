@@ -181,7 +181,6 @@ pub fn run(args: &AddPolicyLayerArgs) -> Result<()> {
         .post(format!("{}/v1/submit", args.daemon.trim_end_matches('/')))
         .query(&[("repo", &args.repo)])
         .header("Content-Type", "application/octet-stream")
-        .headers(crate::daemon_auth())
         .body(wire_bytes)
         .send()
         .context("submitting root-policy update")?;
