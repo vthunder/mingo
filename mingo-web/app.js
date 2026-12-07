@@ -582,6 +582,10 @@ async function signIn(opts) {
     // something (see ensureSigningReady). That keeps login clean and avoids
     // colliding with the FedCM chooser that fires right after this dialog.
     session.email = email;
+    // Whether mingo already posts for this person is read at page load, when
+    // nobody was signed in yet. Read it again now, or their first write
+    // offers to enable what is already on.
+    await refreshPosterStatus();
     renderAuth();
     route(); // flip "Sign in to post" → Join / New post
     toast(`Signed in as ${session.email}`);
