@@ -1,0 +1,38 @@
+# REHEARSAL ONLY: a local chain (sbo docs/local-chain.md) on the /data mount.
+# Nothing here reaches Avail or TurboDA.
+[daemon]
+socket_path = "/data/daemon.sock"
+pid_file = "/data/daemon.pid"
+repos_dir = "/data/repos"
+repos_index = "/data/repos.json"
+default_repo = "sbo+raw://local:mingo-v2:9532/"
+
+[light_client]
+network = "local"
+http_port = 7007
+
+[rpc]
+endpoints = []
+timeout_secs = 30
+
+[turbo_da]
+endpoint = "unused"
+app_id = 9532
+
+[local_chain]
+dir = "/data/chain"
+block_time_ms = 2000
+
+[http]
+bind = "0.0.0.0:5000"
+
+[node]
+key_file = "/data/node-key.json"
+
+[checkpoint]
+enabled = true
+publish = true
+key_file = "/data/checkpoint-key.json"
+every_writes = 5
+every_blocks = 500
+snapshots_dir = "/data/snapshots"
