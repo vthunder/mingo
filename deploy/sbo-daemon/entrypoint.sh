@@ -14,6 +14,14 @@ if [ -n "${SBO_CHECKPOINT_KEY:-}" ]; then
   chmod 600 /data/checkpoint-key.json
 fi
 
+# The node's own key, the same way: config.toml's [node] key_file. The daemon
+# signs its DNSSEC evidence refreshes with it, under the name the genesis gave
+# it (sys-node). Set via `dokku config:set sbo-daemon SBO_NODE_KEY=<hex>`.
+if [ -n "${SBO_NODE_KEY:-}" ]; then
+  printf '{"secret_key":"%s"}' "$SBO_NODE_KEY" > /data/node-key.json
+  chmod 600 /data/node-key.json
+fi
+
 # Same pattern for the checkpoint ATTESTOR key ([attest] in config.toml, mingo-02ta).
 # The attestor's identity is provisioned ONCE, out of band, with
 #   SBO_AGENT_API_KEY=bidk_… sbo id provision-agent <name> <uri>

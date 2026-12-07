@@ -83,3 +83,12 @@ snapshots_dir = "/data/snapshots"
 enabled = true
 key_file = "/data/attest-key.json"
 attestor = "attestor2"   # a /sys/names name DISTINCT from sys-checkpointer; MUST be the resolved controller of the key
+
+# This node's own identity. Every write names an owner, so the DNSSEC evidence
+# refresh the daemon posts ahead of a client's write is signed by this key and
+# owned by its name on the repository (`sys-node`, certified by the domain key
+# in the genesis setup batch: `mingo genesis` writes node-key.json). Without
+# it, a write whose issuer evidence is stale is refused. entrypoint.sh writes
+# the file from SBO_NODE_KEY.
+[node]
+key_file = "/data/node-key.json"

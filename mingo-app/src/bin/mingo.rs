@@ -6,7 +6,7 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
-use mingo_app::genesis::{community_policy_open, mingo_genesis, MingoCommunity};
+use mingo_app::genesis::{community_policy_open, machine_name, mingo_genesis, MingoCommunity};
 use sbo_core::keyring::Keyring;
 
 #[derive(Parser)]
@@ -53,6 +53,11 @@ enum Commands {
         /// daemon's [checkpoint] key_file.
         #[arg(long, default_value = "checkpoint-key.json")]
         checkpoint_key_out: String,
+        /// File to write the node key (JSON {secret_key}) for the daemon's
+        /// [node] key_file. The genesis names it `sys-node`; the daemon signs
+        /// its DNSSEC evidence refreshes with it. Freshly generated.
+        #[arg(long, default_value = "node-key.json")]
+        node_key_out: String,
         /// Self-certifying Mode B: path to the domain's `dnssec.v2` evidence (JSON:
         /// anchor, chain, issuer keys). Seeded at /sys/dnssec/<domain> and referenced
         /// by domain.v1 (`Auth-Evidence: ref:`). Use with --domain-key-file set to an
@@ -369,6 +374,7 @@ fn main() -> Result<()> {
             domain_key_file,
             checkpoint_key,
             checkpoint_key_out,
+            node_key_out,
             dnssec_evidence,
             attester_keys,
             out,
@@ -469,7 +475,7 @@ fn main() -> Result<()> {
                 None => None,
             };
 
-            let wire = mingo_genesis(
+            let mut wire = mingo_genesis(
                 &domain_signing_key,
                 &sys_key,
                 &checkpoint_signing_key,
@@ -480,7 +486,13 @@ fn main() -> Result<()> {
                 dnssec_bytes.as_deref(),
                 &attester_keys,
             );
+            // The node's own name, so it can refresh DNSSEC evidence ahead of
+            // its clients' writes (every write names an owner).
+            let node_signing_key = sbo_core::crypto::SigningKey::generate();
+            wire.extend(machine_name(&domain_signing_key, &domain, "sys-node", &node_signing_key));
             std::fs::write(&out, &wire).with_context(|| format!("writing {out}"))?;
+            let node_key_file = serde_json::json!({ "secret_key": hex::encode(node_signing_key.to_bytes()) });
+            write_private(&node_key_out, &serde_json::to_vec_pretty(&node_key_file)?)?;
 
             // Write the checkpoint authority key for the daemon (KEEP SECRET). The
             // genesis grants its `checkpointer` identity `create` on /sys/checkpoints/**.
@@ -505,6 +517,9 @@ fn main() -> Result<()> {
                 checkpoint_source,
                 checkpoint_key_out,
                 hex::encode(checkpoint_signing_key.public_key().bytes),
+            );
+            println!(
+                "✓ wrote node key to {node_key_out} — deploy it to the daemon's [node] key_file (KEEP SECRET; named sys-node)"
             );
             println!(
                 "\nSubmit: curl --data-binary @{} -H 'Content-Type: application/octet-stream' <daemon>/v1/submit",
@@ -657,4 +672,17 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Write a secret file readable by its owner only.
+fn write_private(path: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path).and_then(|mut f| f.write_all(bytes)).with_context(|| format!("writing {path}"))
 }

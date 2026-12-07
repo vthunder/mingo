@@ -129,3 +129,21 @@ mingo genesis --domain mingo.place --broker browserid.me --key sys --domain-key 
 
 ## Post-genesis policy update (v4, 2026-07-16)
 The three community root policies were updated in place (sys-signed) to split the space grant into `member: create` + `owner: update` (was `member: post`), closing a same-slot overwrite vector exposed by global (path,id) uniqueness — sbo-qv95. Submission ids: cooks 6a0d7587, woodworking cf8ea037, homelab af09c969. `mingo-app/src/genesis.rs::community_policy_open` carries the same split, so a future re-genesis is born with it (the committed genesis.wire @3c614c5d predates the split and matches the live anchor; do not rebuild it).
+
+## Machine names (protocol v2 genesis)
+
+Every write names an owner, so the two keys the daemon writes with need names
+on the chain. `mingo genesis` puts both in the setup batch, each certified by
+the domain key (`mingo_app::genesis::machine_name`):
+
+| Name | Key file written | Daemon config | Dokku var | Writes |
+|---|---|---|---|---|
+| `sys-checkpointer` | `checkpoint-key.json` | `[checkpoint] key_file` | `SBO_CHECKPOINT_KEY` | `/sys/checkpoints/**` |
+| `sys-node` | `node-key.json` | `[node] key_file` | `SBO_NODE_KEY` | `/sys/dnssec/<issuer>` refreshes |
+
+Without `sys-node` no email-rooted write lands: the daemon cannot post the
+issuer evidence ahead of it. A bare key cannot claim a name here (a name
+stands for `<name>@mingo.place`); only the domain key can give one.
+
+Rehearse the genesis on an sbo local chain first (sbo `docs/local-chain.md`;
+the ignored test `rehearsal_files` writes a provable one).

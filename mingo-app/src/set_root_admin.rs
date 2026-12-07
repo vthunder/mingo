@@ -387,8 +387,8 @@ mod tests {
     fn sample_policy() -> Value {
         serde_json::json!({
             "grants": [
-                { "can": ["create"], "on": "/sys/names/*", "to": "*" },
-                { "can": ["update", "delete"], "on": "/sys/names/*", "to": "owner" },
+                { "can": ["create"], "on": "/sys/names/", "to": "*" },
+                { "can": ["update", "delete"], "on": "/sys/names/", "to": "owner" },
                 { "can": ["*"], "on": "/u/$owner/**", "to": "owner" },
                 { "can": ["create", "update"], "on": "/sys/dnssec/**", "to": "*" },
                 { "can": ["create"], "on": "/sys/checkpoints/**", "to": { "key": test_key(2) } },

@@ -171,6 +171,26 @@ fn owned_by_sys(sys_signing_key: &SigningKey, wire_bytes: &[u8]) -> Vec<u8> {
     wire::serialize(&msg)
 }
 
+/// A machine key's name record: `/sys/names/<name>`, posted by the machine
+/// key, carrying an identity the domain key certified as `<name>@<domain>`.
+///
+/// On a domain-certified repository a bare key cannot claim a name (the name
+/// stands for `<name>@<domain>`); the domain key's certificate is how the
+/// operator gives one to a node or the checkpoint authority (SBO Genesis
+/// Specification, Setting up a repository). Every write names an owner, so a
+/// machine with no name cannot write at all.
+pub fn machine_name(domain_signing_key: &SigningKey, domain_name: &str, name: &str, machine_key: &SigningKey) -> Vec<u8> {
+    let token = sbo_core::jwt::create_domain_certified_identity(
+        domain_signing_key,
+        domain_name,
+        &format!("{name}@{domain_name}"),
+        &machine_key.public_key(),
+        None,
+    )
+    .expect("machine identity JWT creation should not fail");
+    signed_object(machine_key, "/sys/names/", name, "identity.v1", "application/jwt", token.into_bytes(), None, None, None)
+}
+
 /// A starter community in the Mingo aggregated genesis.
 pub struct MingoCommunity<'a> {
     /// URL-safe community id (the `/communities/<id>/` segment), e.g. `cooks`.
@@ -197,8 +217,9 @@ pub struct MingoCommunity<'a> {
 ///
 /// The rest are ordinary writes, judged by that policy:
 ///
-/// 5. the checkpoint authority's name, the pinned broker list and the DNSSEC
-///    anchors (`/sys/trust/*`)
+/// 5. the checkpoint authority's name (certified by the domain key, see
+///    [`machine_name`]), the pinned broker list and the DNSSEC anchors
+///    (`/sys/trust/*`)
 /// 6. per community: `community.v1`, a `collection.v1` for
 ///    `spaces/general/_config`, then the community's `policy.v2`
 ///
@@ -364,8 +385,8 @@ pub fn mingo_genesis(
         // on-chain message. Deny rules still override it.
         "roles": { "admin": [{ "key": sys_pubkey }] },
         "grants": [
-            { "to": "*", "can": ["create"], "on": "/sys/names/*" },
-            { "to": "owner", "can": ["update", "delete"], "on": "/sys/names/*" },
+            { "to": "*", "can": ["create"], "on": "/sys/names/" },
+            { "to": "owner", "can": ["update", "delete"], "on": "/sys/names/" },
             { "to": "owner", "can": ["*"], "on": "/u/$owner/**" },
             // Self-authorizing DNSSEC proof refresh (shared sbo fragment): ANY
             // signer may (re)write /sys/dnssec/<domain> because the paired
@@ -418,46 +439,14 @@ pub fn mingo_genesis(
     policy_msg.sign(sys_signing_key);
     batch.extend(wire::serialize(&policy_msg));
 
-    // 2b. Key-rooted checkpoint authority identity (`/sys/names/sys-checkpointer`),
-    // self-signed by the checkpoint key. Named under the reserved `sys-` namespace
-    // (the IdP refuses to issue `sys-*` handles) so it can never be impersonated via
-    // the email onramp. The root policy grants it `create` (only, never `update` —
-    // checkpoints are write-once) on `/sys/checkpoints/**`, so the daemon can publish
-    // `checkpoint.v1` roots signed by this dedicated key without ever holding the
-    // `sys` key (State Commitment §Checkpoint authority).
-    let checkpoint_public_key = checkpoint_signing_key.public_key();
-    let ckpt_jwt = sbo_core::jwt::create_self_signed_identity(
-        checkpoint_signing_key,
-        "sys-checkpointer",
-        None,
-    )
-    .expect("sys-checkpointer JWT creation should not fail");
-    let ckpt_bytes = ckpt_jwt.as_bytes().to_vec();
-    let ckpt_hash = ContentHash::sha256(&ckpt_bytes);
-    let mut ckpt_msg = Message {
-        action: Action::Post,
-        path: Path::parse("/sys/names/").unwrap(),
-        id: Id::new("sys-checkpointer").unwrap(),
-        object_type: ObjectType::Object,
-        signing_key: checkpoint_public_key,
-        signature: Signature::unsigned(),
-        content_type: Some("application/jwt".to_string()),
-        content_hash: Some(ckpt_hash),
-        payload: Some(ckpt_bytes),
-        owner: None,
-        creator: None,
-        content_encoding: None,
-        content_schema: Some("identity.v1".to_string()),
-        policy_ref: None,
-        related: None,
-        hlc: None,
-        prev: None,
-        auth_cert: None,
-        auth_evidence: None,
-        auth_warrant: None, extra_headers: Vec::new(),
-    };
-    ckpt_msg.sign(checkpoint_signing_key);
-    batch.extend(wire::serialize(&ckpt_msg));
+    // 2b. The checkpoint authority's name (`/sys/names/sys-checkpointer`),
+    // under the reserved `sys-` namespace (the IdP refuses to issue `sys-*`
+    // handles, so it can never be impersonated via the email onramp). The
+    // root policy grants its key `create` (only, never `update` — checkpoints
+    // are write-once) on `/sys/checkpoints/**`, so the daemon publishes
+    // `checkpoint.v1` roots with this dedicated key and never holds the `sys`
+    // key (State Commitment §Checkpoint authority).
+    batch.extend(machine_name(domain_signing_key, domain_name, "sys-checkpointer", checkpoint_signing_key));
 
     // 4. Pinned broker list (on-chain attribution trust anchor).
     batch.extend(set_trust_brokers(sys_signing_key, &[broker]));
@@ -801,7 +790,7 @@ mod tests {
     }
 
     /// A self-certifying genesis for `domain`, proved by a synthetic attester.
-    fn rehearsal_genesis(domain: &str, now: i64) -> (Vec<u8>, sbo_core::dnssec_fixture::SyntheticRoot, SigningKey) {
+    fn rehearsal_genesis(domain: &str, now: i64) -> (Vec<u8>, sbo_core::dnssec_fixture::SyntheticRoot, SigningKey, [SigningKey; 2]) {
         use sbo_core::dnssec_fixture::{browserid_txt_for_sbo_key, SyntheticRoot};
         let attester = SyntheticRoot::generate();
         let (domain_key, sys_key, ckpt_key) = (SigningKey::generate(), SigningKey::generate(), SigningKey::generate());
@@ -809,11 +798,13 @@ mod tests {
         let proof = attester.attester_evidence(domain, &record, now - 3600, now + 6 * 86400);
         let issuer = format!("cooks@{domain}");
         let communities = [MingoCommunity { id: "cooks", name: "Cooks", description: "Home cooks.", issuer: &issuer }];
-        let batch = mingo_genesis(
+        let mut batch = mingo_genesis(
             &domain_key, &sys_key, &ckpt_key, domain, "broker.example.com", &communities, Some(now),
             Some(&proof), &[attester.attester_key()],
         );
-        (batch, attester, sys_key)
+        let node_key = SigningKey::generate();
+        batch.extend(machine_name(&domain_key, domain, "sys-node", &node_key));
+        (batch, attester, sys_key, [ckpt_key, node_key])
     }
 
     /// The batch is a genesis the daemon accepts: the strict validator takes
@@ -823,16 +814,27 @@ mod tests {
     #[test]
     fn the_built_batch_is_a_valid_mode_b_genesis() {
         let now = 1_800_000_000;
-        let (batch, attester, sys_key) = rehearsal_genesis("mingo.example.com", now);
+        let (batch, attester, sys_key, _) = rehearsal_genesis("mingo.example.com", now);
         let msgs = wire::parse_batch(&batch).unwrap();
+        // The machine names are certified by the domain key for their own keys.
+        let domain_key = sbo_core::crypto::PublicKey::parse(
+            &sbo_core::jwt::verify_domain(std::str::from_utf8(msgs[1].payload.as_ref().unwrap()).unwrap()).unwrap().public_key,
+        )
+        .unwrap();
+        for name in ["sys-checkpointer", "sys-node"] {
+            let m = msgs.iter().find(|m| m.path.to_string() == "/sys/names/" && m.id.as_str() == name).expect(name);
+            let claims = sbo_core::jwt::verify_domain_certified_identity(std::str::from_utf8(m.payload.as_ref().unwrap()).unwrap(), &domain_key).unwrap();
+            assert_eq!(claims.sub, format!("{name}@mingo.example.com"));
+            assert_eq!(claims.public_key, m.signing_key.to_string());
+        }
         let anchors = sbo_core::attribution::TrustAnchors::default().with_a_priori(&[attester.attester_key()]);
         let info = sbo_core::Genesis::validate_at(&msgs, Some(now), &anchors).expect("a valid genesis");
         assert_eq!(info.prefix_len, 4);
         assert_eq!(info.sys_key, sys_key.public_key());
         for m in &msgs[info.prefix_len..] {
             let name = format!("{}{}", m.path, m.id.as_str());
-            if name == "/sys/names/sys-checkpointer" {
-                continue; // a self-signed name claim
+            if name.starts_with("/sys/names/") {
+                continue; // a name record is owned by the name it creates
             }
             assert_eq!(m.owner.as_ref().map(|o| o.as_str()), Some("sys"), "{name}");
         }
@@ -851,8 +853,12 @@ mod tests {
     fn rehearsal_files() {
         let dir = std::path::PathBuf::from(std::env::var("MINGO_REHEARSAL_DIR").expect("MINGO_REHEARSAL_DIR"));
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-        let (batch, attester, _) = rehearsal_genesis("mingo.example.com", now);
+        let (batch, attester, _, [ckpt_key, node_key]) = rehearsal_genesis("mingo.example.com", now);
         std::fs::write(dir.join("genesis.wire"), batch).unwrap();
+        for (file, key) in [("checkpoint-key.json", &ckpt_key), ("node-key.json", &node_key)] {
+            let json = serde_json::json!({ "secret_key": hex::encode(key.to_bytes()) });
+            std::fs::write(dir.join(file), serde_json::to_vec(&json).unwrap()).unwrap();
+        }
         std::fs::write(dir.join("attester.key"), attester.attester_key().to_string()).unwrap();
     }
 }
