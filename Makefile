@@ -71,9 +71,7 @@ stage-mingo:
 ## A push to main only stages (mingo-staging.dsp.fyi, da-staging.dsp.fyi).
 APPS ?= all
 promote-plan:
-	gh workflow run promote.yml --ref main -f apps=$(APPS) -f dry_run=true
-	@sleep 8; gh run watch $$(gh run list --workflow promote.yml --limit 1 --json databaseId -q '.[0].databaseId') --exit-status >/dev/null; \
-	  gh run view $$(gh run list --workflow promote.yml --limit 1 --json databaseId -q '.[0].databaseId') --log | grep 'Compare staged' | grep -v -e '##\[' -e '\[36;1m' -e 'shell:' -e 'env:' -e '  ' | sed -E 's/^.*Z //'
+	@scripts/promote-plan.sh $(APPS)
 promote:
 	gh workflow run promote.yml --ref main -f apps=$(APPS)
 	@sleep 8; gh run watch $$(gh run list --workflow promote.yml --limit 1 --json databaseId -q '.[0].databaseId') --exit-status
