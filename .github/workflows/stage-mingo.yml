@@ -1,3 +1,10 @@
+# STAGE: builds the image, pushes it as :<commit> and :staging, and
+# deploys it to mingo-staging (hobby host).
+# Production changes only through promote.yml, which deploys the image
+# tagged :staging, by digest, without rebuilding.
+# (Comments below that speak of deploying describe the one-time dokku
+# setup of the production app.)
+#
 # Build mingo (mingo-idp + SPA) in CI and deploy the IMAGE to dokku — same
 # pattern as deploy-daemon.yml. The sandmill.org host (24G disk) can't keep a
 # warm Rust cache, so on-host `git push dokku` cold-compiled the workspace
@@ -11,17 +18,17 @@
 # The GHCR package inherits the repo's public visibility (validated on
 # sbo-daemon) — no manual step. An SPA-only change rebuilds in ~1 min (the
 # cargo layers all hit cache; the SPA is the last runtime layer).
-name: Deploy mingo
+name: stage-mingo
 
 # Runs from release.yml after every release-candidate check passed on the
-# pushed commit, when this app's files changed. workflow_dispatch deploys
+# pushed commit, when this app's files changed. workflow_dispatch stages
 # by hand without the checks (escape hatch).
 on:
   workflow_call: {}
   workflow_dispatch: {}
 
 concurrency:
-  group: deploy-mingo
+  group: stage-mingo
   cancel-in-progress: false
 
 permissions:
@@ -32,7 +39,7 @@ env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/mingo
 
 jobs:
-  build-and-deploy:
+  build-and-stage:
     # Only the canonical repo deploys (forks run this file too).
     if: github.repository == 'vthunder/mingo'
     runs-on: ubuntu-latest
@@ -57,7 +64,9 @@ jobs:
           push: true
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:staging
+          # promote.yml reads the commit back from this label.
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           # The release-candidate image job built this already; same scope.
           cache-from: type=gha,scope=mingo
           cache-to: type=gha,mode=max,scope=mingo
@@ -71,7 +80,7 @@ jobs:
           # 1.106 is the first release whose WireGuard handshakes include ML-KEM-768.
           version: 1.106.3
           ping: ${{ vars.DOKKU_HOST }}
-      - name: Deploy to dokku (pull + run the image)
+      - name: Deploy to staging (pull + run the image)
         env:
           DOKKU_HOST: ${{ vars.DOKKU_HOST }}
           DOKKU_KNOWN_HOSTS: ${{ vars.DOKKU_KNOWN_HOSTS }}
@@ -83,7 +92,7 @@ jobs:
           # `git:from-image` exits 1 on an unchanged image digest — a re-run of an
           # already-released sha is a no-op, not a failure.
           out=$(ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=rsa-sha2-512 "dokku@$DOKKU_HOST" \
-            git:from-image mingo "${IMAGE}:${{ github.sha }}" 2>&1) \
+            git:from-image mingo-staging "${IMAGE}:${{ github.sha }}" 2>&1) \
             || { echo "$out" | grep -q "No changes detected" \
                  && echo "no-op: image digest unchanged (already deployed)" \
                  || { echo "$out" | tail -30; exit 1; }; }

@@ -99,7 +99,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # deploy-mingo.yml. mingo-idp has no dedicated health route; the
+          # stage-mingo.yml. mingo-idp has no dedicated health route; the
           # discovery document, the SPA index and a static IdP page together
           # prove the binary, the SPA layer and the static layer.
           - app: mingo
@@ -107,7 +107,7 @@ jobs:
             port: 5000
             probes: "/.well-known/browserid / /device-authorize"
             env: "-e MINGO_IDP_DB=/tmp/rc/idp.sqlite -e MINGO_IDP_KEY_FILE=/tmp/rc/idp-key.json -e MINGO_POSTER_KEY_FILE=/tmp/rc/poster-key.json -e MINGO_ADMIN_TOKEN=rc-throwaway"
-          # deploy-daemon.yml. Throwaway checkpoint and attestor keys, so the
+          # stage-daemon.yml. Throwaway checkpoint and attestor keys, so the
           # entrypoint's key-file path runs as it does in production.
           - app: sbo-daemon
             file: deploy/sbo-daemon/Dockerfile

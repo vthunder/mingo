@@ -57,8 +57,8 @@ The SBO daemon is built from the sbo repo — see `deploy/` and `DEPLOYMENT.md`.
 ## Deploy
 
 ```bash
-make deploy-mingo     # mingo.place (mingo-idp + SPA)
-make deploy-daemon    # da.sandmill.org (sbo-daemon from vthunder/sbo @ SBO_REV)
+make deploy           # push + watch: checks, then staging (mingo-staging.dsp.fyi)
+make promote          # staged images → mingo.place and da.sandmill.org
 make deploy           # both, concurrently
 ```
 

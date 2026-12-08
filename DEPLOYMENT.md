@@ -35,9 +35,9 @@ git remote add dokku-mingo  dokku@sandmill.org:mingo
 ## Deploy
 
 ```sh
-make deploy-daemon     # → da.sandmill.org
-make deploy-mingo      # → mingo.place
-make deploy            # both
+make deploy            # push + watch: checks, then staging (mingo-staging.dsp.fyi, da-staging.dsp.fyi)
+make promote-plan      # what a promote would change in production
+make promote           # staged images → mingo.place, da.sandmill.org (APPS=mingo to pick)
 ```
 (Each is `GIT_SSH_COMMAND="ssh -i <key>" git push dokku@sandmill.org:<app> main:master`.)
 

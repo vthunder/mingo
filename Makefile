@@ -26,7 +26,7 @@ SHA  := $(shell git rev-parse HEAD)
 REG  := ghcr.io/vthunder
 
 .PHONY: build test release-check push watch release release-mingo release-daemon deploy \
-        deploy-daemon deploy-mingo deploy-mingo-onhost deploy-daemon-onhost
+        stage-daemon stage-mingo promote promote-plan deploy-mingo-onhost deploy-daemon-onhost
 
 ## Build the two deployed binaries locally (validates before pushing).
 build:
@@ -61,11 +61,22 @@ release: release-mingo release-daemon
 
 deploy: push watch
 
-## Trigger the per-app CI workflows without a triggering push.
-deploy-daemon:
-	gh workflow run deploy-daemon.yml
-deploy-mingo:
-	gh workflow run deploy-mingo.yml
+## Stage one app by hand, without a push and without the checks.
+stage-daemon:
+	gh workflow run stage-daemon.yml
+stage-mingo:
+	gh workflow run stage-mingo.yml
+
+## Production: deploy what is staged (the image tagged :staging, by digest).
+## A push to main only stages (mingo-staging.dsp.fyi, da-staging.dsp.fyi).
+APPS ?= all
+promote-plan:
+	gh workflow run promote.yml --ref main -f apps=$(APPS) -f dry_run=true
+	@sleep 8; gh run watch $$(gh run list --workflow promote.yml --limit 1 --json databaseId -q '.[0].databaseId') --exit-status >/dev/null; \
+	  gh run view $$(gh run list --workflow promote.yml --limit 1 --json databaseId -q '.[0].databaseId') --log | grep -E ': (not selected|nothing staged|production already|[0-9a-f]+ -> )' | sed -E 's/^.*Z //'
+promote:
+	gh workflow run promote.yml --ref main -f apps=$(APPS)
+	@sleep 8; gh run watch $$(gh run list --workflow promote.yml --limit 1 --json databaseId -q '.[0].databaseId') --exit-status
 
 ## Legacy on-host builds (slow: the 24G host cold-compiles). NOTE: image
 ## deploys cleared the app's custom dockerfile-path, so before an on-host push

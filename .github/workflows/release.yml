@@ -1,13 +1,19 @@
-# Push to main = release. Every release-candidate check runs once on the
-# pushed commit; each app whose files changed since the last successful
-# release then deploys, and only if every check passed. A failed check
-# blocks the deploy, not the push: main can be briefly ahead of production,
-# and the next push (or a re-run) picks the change up again, because
-# "changed" is measured from the last successful release, not from the
-# previous push.
+# Push to main = STAGE. Every release-candidate check runs once on the
+# pushed commit; each app whose files changed since the last successful run
+# is then built, pushed as :<commit> and :staging, and deployed to its
+# staging app (mingo-staging, da-staging on the hobby host), only if every
+# check passed. Nothing here touches production.
 #
-# Deploy workflows keep workflow_dispatch for a manual deploy that skips the
-# checks.
+# Production changes only through promote.yml, started by hand: it deploys
+# whatever is tagged :staging, by digest, without rebuilding. So main can be
+# several pushes ahead of production; a promote carries all of them.
+#
+# A failed check blocks the staging, not the push: the next push (or a
+# re-run) picks the change up again, because "changed" is measured from the
+# last successful run, not from the previous push.
+#
+# The stage workflows keep workflow_dispatch to stage one app by hand
+# without the checks.
 name: release
 
 on:
@@ -15,7 +21,8 @@ on:
     branches: [main]
   workflow_dispatch: {}
 
-# One release at a time, never cancelled half-way through a deploy.
+# One release or promote at a time (promote.yml shares the group), never
+# cancelled half-way through a deploy.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -56,22 +63,22 @@ jobs:
             if [ "$files" = ALL ] || grep -qE "$2" <<<"$files"; then v=true; else v=false; fi
             echo "$1=$v" | tee -a "$GITHUB_OUTPUT"
           }
-          app daemon           '^(deploy/sbo\-daemon/|\.github/workflows/deploy\-daemon\.yml$)'
-          app mingo            '^(mingo\-idp/|mingo\-web/|Cargo\.toml$|Cargo\.lock$|deploy/mingo/|\.github/workflows/deploy\-mingo\.yml$)'
+          app daemon           '^(deploy/sbo\-daemon/|deploy/staging\-daemon/|\.github/workflows/stage\-daemon\.yml$)'
+          app mingo            '^(mingo\-idp/|mingo\-web/|Cargo\.toml$|Cargo\.lock$|deploy/mingo/|\.github/workflows/stage\-mingo\.yml$)'
 
   checks:
     uses: ./.github/workflows/release-candidate.yml
 
-  deploy-daemon:
+  stage-daemon:
     needs: [changes, checks]
     if: needs.changes.outputs.daemon == 'true'
-    uses: ./.github/workflows/deploy-daemon.yml
+    uses: ./.github/workflows/stage-daemon.yml
     secrets: inherit
     permissions: { contents: read, packages: write }
 
-  deploy-mingo:
+  stage-mingo:
     needs: [changes, checks]
     if: needs.changes.outputs.mingo == 'true'
-    uses: ./.github/workflows/deploy-mingo.yml
+    uses: ./.github/workflows/stage-mingo.yml
     secrets: inherit
     permissions: { contents: read, packages: write }

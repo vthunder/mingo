@@ -1,5 +1,5 @@
 #!/bin/sh
-# REHEARSAL ONLY. Keys come from the app's config, as in deploy/sbo-daemon.
+# STAGING ONLY. Keys come from the app's config, as in deploy/sbo-daemon.
 # The genesis is put on the local chain and registered in /data/repos.json by
 # hand (browserid-ng docs/plans/2026-12-06-cutover-operator-instructions.md);
 # until then the daemon follows nothing.

@@ -1,3 +1,10 @@
+# STAGE: builds the image, pushes it as :<commit> and :staging, and
+# builds the local-chain staging daemon on top of it and deploys that to da-staging (hobby host).
+# Production changes only through promote.yml, which deploys the image
+# tagged :staging, by digest, without rebuilding.
+# (Comments below that speak of deploying describe the one-time dokku
+# setup of the production app.)
+#
 # Build sbo-daemon in CI and deploy it to da.sandmill.org by IMAGE.
 #
 # Why: the dokku host (sandmill.org) has a 24G disk — far too small to hold a
@@ -10,17 +17,17 @@
 # The daemon source is cloned from vthunder/sbo inside the Dockerfile at the
 # committed SBO_REV, so no build-arg is needed; bumping SBO_REV (a change under
 # deploy/sbo-daemon/) is what triggers a deploy.
-name: Deploy sbo-daemon
+name: stage-daemon
 
 # Runs from release.yml after every release-candidate check passed on the
-# pushed commit, when this app's files changed. workflow_dispatch deploys
+# pushed commit, when this app's files changed. workflow_dispatch stages
 # by hand without the checks (escape hatch).
 on:
   workflow_call: {}
   workflow_dispatch: {}
 
 concurrency:
-  group: deploy-daemon
+  group: stage-daemon
   cancel-in-progress: false
 
 permissions:
@@ -31,7 +38,7 @@ env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/sbo-daemon
 
 jobs:
-  build-and-deploy:
+  build-and-stage:
     # Only the canonical repo deploys (forks run this file too).
     if: github.repository == 'vthunder/mingo'
     runs-on: ubuntu-latest
@@ -56,13 +63,30 @@ jobs:
           push: true
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:staging
+          # promote.yml reads the commit back from this label.
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           # Persist the cargo-chef cook (dependency) layer across runs. Unlike the
           # dokku host, GitHub retains this cache — so only changed workspace
           # crates recompile on subsequent builds.
           # The release-candidate image job built this already; same scope.
           cache-from: type=gha,scope=sbo-daemon
           cache-to: type=gha,mode=max,scope=sbo-daemon
+
+      # The staging daemon is the image just built, with a local-chain config
+      # in place of Avail (deploy/staging-daemon): the binary is the one a
+      # promote puts in production.
+      - name: Build and push the staging daemon (local chain)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: deploy/staging-daemon/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: BASE=${{ env.IMAGE }}:${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:staging-local-${{ github.sha }}
+            ${{ env.IMAGE }}:staging-local
 
       - name: Join the tailnet (the host's SSH is not reachable from the internet)
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
@@ -73,7 +97,7 @@ jobs:
           # 1.106 is the first release whose WireGuard handshakes include ML-KEM-768.
           version: 1.106.3
           ping: ${{ vars.DOKKU_HOST }}
-      - name: Deploy to dokku (pull + run the image)
+      - name: Deploy to staging (pull + run the image)
         env:
           DOKKU_HOST: ${{ vars.DOKKU_HOST }}
           DOKKU_KNOWN_HOSTS: ${{ vars.DOKKU_KNOWN_HOSTS }}
@@ -87,7 +111,7 @@ jobs:
           # `git:from-image` exits 1 on an unchanged image digest — a re-run of an
           # already-released sha is a no-op, not a failure.
           out=$(ssh -i ~/.ssh/id_deploy -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=rsa-sha2-512 "dokku@$DOKKU_HOST" \
-            git:from-image sbo-daemon "${IMAGE}:${{ github.sha }}" 2>&1) \
+            git:from-image da-staging "${IMAGE}:staging-local-${{ github.sha }}" 2>&1) \
             || { echo "$out" | grep -q "No changes detected" \
                  && echo "no-op: image digest unchanged (already deployed)" \
                  || { echo "$out" | tail -30; exit 1; }; }

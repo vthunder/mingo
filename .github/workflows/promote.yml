@@ -1,0 +1,119 @@
+# PROMOTE: put what is staged into production. Started by hand, never by a
+# push. For each app it compares the image tagged :staging (pushed by
+# release.yml after the checks passed) with the one tagged :production, and
+# where they differ deploys the staged image to the production app BY DIGEST
+# and then moves :production (and :latest) to it. Nothing is rebuilt: what
+# was tested on staging is what runs.
+#
+#   gh workflow run promote.yml                    # everything staged
+#   gh workflow run promote.yml -f apps=mingo       # only this one
+#   gh workflow run promote.yml -f dry_run=true    # list, change nothing
+#
+# An app with no :staging tag is skipped. Until an app has a :production
+# tag, :latest stands in for it (what production ran before this workflow
+# existed).
+name: promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "Apps to promote: all, or a comma list (mingo, daemon)"
+        default: all
+      dry_run:
+        description: "List what would be promoted and change nothing"
+        type: boolean
+        default: false
+
+# Shares the release group: a promote waits for a running release and the
+# other way round.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    name: promote ${{ matrix.app }}
+    # Only the canonical repo deploys (forks run this file too), and only from main.
+    if: github.repository == 'vthunder/mingo' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      # One at a time: the host has one core, and parallel deploys only slow
+      # each other down.
+      max-parallel: 1
+      matrix:
+        include:
+          - { app: mingo,  image: mingo,      dokku: mingo }
+          - { app: daemon, image: sbo-daemon, dokku: sbo-daemon }
+    env:
+      IMAGE: ghcr.io/vthunder/${{ matrix.image }}
+      APP: ${{ matrix.app }}
+      APPS: ${{ inputs.apps }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compare staged and production
+        id: plan
+        run: |
+          digest() { docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}' 2>/dev/null || true; }
+          rev() { docker pull -q "$IMAGE@$1" >/dev/null && docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE@$1" | cut -c1-12; }
+          say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          case ",$APPS," in *,all,*|*",$APP,"*) ;; *) say "$APP: not selected"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0 ;; esac
+          staged="$(digest "$IMAGE:staging")"
+          [ -n "$staged" ] || { say "$APP: nothing staged"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          prod="$(digest "$IMAGE:production")"
+          [ -n "$prod" ] || prod="$(digest "$IMAGE:latest")"
+          if [ "$staged" = "$prod" ]; then say "$APP: production already runs what is staged"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          from="unknown"; [ -n "$prod" ] && from="$(rev "$prod" || true)"
+          to="$(rev "$staged" || true)"
+          say "$APP: ${from:-unlabelled} -> ${to:-unlabelled} ($staged)"
+          echo "digest=$staged" >> "$GITHUB_OUTPUT"
+          if [ "$DRY_RUN" = true ]; then echo "go=false" >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Join the tailnet (the host's SSH is not reachable from the internet)
+        if: steps.plan.outputs.go == 'true'
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          # 1.106 is the first release whose WireGuard handshakes include ML-KEM-768.
+          version: 1.106.3
+          ping: ${{ vars.DOKKU_HOST }}
+      - name: Deploy the staged image to production
+        if: steps.plan.outputs.go == 'true'
+        env:
+          DOKKU_SSH_KEY: ${{ secrets.DOKKU_SSH_KEY }}
+          DOKKU_HOST: ${{ vars.DOKKU_HOST }}
+          DOKKU_KNOWN_HOSTS: ${{ vars.DOKKU_KNOWN_HOSTS }}
+          DOKKU_APP: ${{ matrix.dokku }}
+          DIGEST: ${{ steps.plan.outputs.digest }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$DOKKU_SSH_KEY" > ~/.ssh/dokku_key
+          chmod 600 ~/.ssh/dokku_key
+          # The host key is pinned (repo variable), and only its RSA key is accepted.
+          echo "$DOKKU_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # `git:from-image` exits 1 on an unchanged image digest: a no-op, not a failure.
+          out=$(ssh -i ~/.ssh/dokku_key -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=rsa-sha2-512 \
+            "dokku@$DOKKU_HOST" git:from-image "$DOKKU_APP" "$IMAGE@$DIGEST" 2>&1) \
+            || { echo "$out" | grep -q "No changes detected" \
+                 && echo "no-op: image digest unchanged (already deployed)" \
+                 || { echo "$out" | tail -30; exit 1; }; }
+          echo "$out" | tail -5
+      - name: Record what production runs
+        if: steps.plan.outputs.go == 'true'
+        env:
+          DIGEST: ${{ steps.plan.outputs.digest }}
+        run: docker buildx imagetools create -t "$IMAGE:production" -t "$IMAGE:latest" "$IMAGE@$DIGEST"

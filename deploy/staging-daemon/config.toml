@@ -1,11 +1,11 @@
-# REHEARSAL ONLY: a local chain (sbo docs/local-chain.md) on the /data mount.
+# STAGING ONLY: a local chain (sbo docs/local-chain.md) on the /data mount.
 # Nothing here reaches Avail or TurboDA.
 [daemon]
 socket_path = "/data/daemon.sock"
 pid_file = "/data/daemon.pid"
 repos_dir = "/data/repos"
 repos_index = "/data/repos.json"
-default_repo = "sbo+raw://local:mingo-v2:9532/"
+default_repo = "sbo+raw://local:mingo-staging:9532/"
 
 [light_client]
 network = "local"
