@@ -384,6 +384,12 @@ async function silentLogin(assertion, details) {
       localStorage.removeItem("mingo_signing_ready");
     }
   }
+  // Back from signing a handle in by full-page redirect: this browser now
+  // holds the handle's certs.
+  if (session.email && details && details.email === session.email
+      && session.email.endsWith("@" + CONFIG.domain)) {
+    localStorage.setItem("mingo_handle_ready", session.email);
+  }
   if (session.email) return; // already signed in via the RP's own session
   try {
     const sess = await idpPost("/session/from-presentation", { presentation: assertion });
@@ -609,6 +615,10 @@ async function finishSignIn(sess) {
       } else {
         const claim = await idpPost("/claim_handle", { handle: choice.handle });
         email = claim.email;
+        // The handle is theirs from here. Record it before the dialog opens:
+        // on a phone the dialog is a full-page redirect, and nothing after
+        // this line runs when it comes back.
+        session.email = email;
         // Position the new handle under its parent at the broker and put its
         // certs in this browser — still inside the chooser's click.
         try { await signInAsHandle(email); } catch (e) { console.warn("handle sign-in:", e); }
