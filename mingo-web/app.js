@@ -393,13 +393,38 @@ async function silentLogin(assertion, details) {
       : sess.identity_mode === "email"
         ? sess.email
         : null;
-    if (!email) return; // new user — don't silently auto-register
+    if (!email) {
+      // A new user. Nothing is registered silently. But if they tapped
+      // "Sign in" and the dialog came back as a full-page redirect, this is
+      // that sign-in: carry on to the "how to appear" step.
+      if (!takeSignInPending()) return;
+      try { await finishSignIn(sess); } catch (e) {
+        if (e && e.error === "issuer_not_signed_in") explainHandleSignIn(e.identity);
+        else toast("Sign-in failed: " + e.message);
+      }
+      return;
+    }
+    takeSignInPending();
     session.email = email;
     renderAuth();
     route();
   } catch (e) {
     /* silent */
   }
+}
+
+// "Sign in" was tapped in this tab and has not come back yet. Survives the
+// dialog turning into a full-page redirect (phones), which drops the in-page
+// promise.
+function markSignInPending() {
+  try { sessionStorage.setItem("mingo_signin_pending", "1"); } catch { /* private mode */ }
+}
+function takeSignInPending() {
+  try {
+    const v = sessionStorage.getItem("mingo_signin_pending") === "1";
+    sessionStorage.removeItem("mingo_signin_pending");
+    return v;
+  } catch { return false; }
 }
 
 const idpPost = async (path, body) => {
@@ -544,12 +569,26 @@ async function signIn(opts) {
     // Directed mode (session recovery): we know exactly who we expect — skip
     // the chooser and prompt for that identity.
     const directed = opts && opts.directed && session.external;
-    const assertion = await requestAssertion(
-      directed ? { sboSign: false, provisionEmail: session.external } : { sboSign: false });
+    markSignInPending();
+    let assertion;
+    try {
+      assertion = await requestAssertion(
+        directed ? { sboSign: false, provisionEmail: session.external } : { sboSign: false });
+    } finally { takeSignInPending(); }
     if (!assertion) return; // cancelled
     const sess = await idpPost("/session/from-presentation", { presentation: assertion });
     if (sess.email) session.external = sess.email;
+    await finishSignIn(sess);
+  } catch (e) {
+    if (e && e.error === "issuer_not_signed_in") return explainHandleSignIn(e.identity);
+    toast("Sign-in failed: " + e.message);
+  }
+}
 
+// The mingo session exists (`sess`): settle who the person appears as, then
+// show them signed in.
+async function finishSignIn(sess) {
+  {
     // Decide the identity to sign as: a returning handle user, a returning
     // external-email user, or a new user who picks in the chooser.
     let email;
@@ -593,9 +632,6 @@ async function signIn(opts) {
     // no prompt here (Dan, 2026-09-15): the handle was linked at claim time,
     // and this browser signs it in lazily inside the first action that needs
     // it (ensureSigningReady). Settings > Your username > Save is the repair.
-  } catch (e) {
-    if (e && e.error === "issuer_not_signed_in") return explainHandleSignIn(e.identity);
-    toast("Sign-in failed: " + e.message);
   }
 }
 
