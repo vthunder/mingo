@@ -19,6 +19,9 @@ name: release
 on:
   push:
     branches: [main]
+    # A push that only touches the issue tracker's files changes nothing
+    # that is built or tested.
+    paths-ignore: ['.beans/**']
   workflow_dispatch: {}
 
 # One release or promote at a time (promote.yml shares the group), never
