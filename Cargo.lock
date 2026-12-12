@@ -205,7 +205,7 @@ dependencies = [
 [[package]]
 name = "browserid-agent"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/browserid-ng?rev=1a309f9dc8ae2c5148d50bb1860e713278075df9#1a309f9dc8ae2c5148d50bb1860e713278075df9"
+source = "git+https://github.com/vthunder/browserid-ng?rev=1919117a25d0d211180e2c139580ea043753d213#1919117a25d0d211180e2c139580ea043753d213"
 dependencies = [
  "base64",
  "browserid-core",
@@ -221,7 +221,7 @@ dependencies = [
 [[package]]
 name = "browserid-core"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/browserid-ng?rev=1a309f9dc8ae2c5148d50bb1860e713278075df9#1a309f9dc8ae2c5148d50bb1860e713278075df9"
+source = "git+https://github.com/vthunder/browserid-ng?rev=1919117a25d0d211180e2c139580ea043753d213#1919117a25d0d211180e2c139580ea043753d213"
 dependencies = [
  "base64",
  "chrono",
@@ -240,7 +240,7 @@ dependencies = [
 [[package]]
 name = "browserid-dnssec"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/browserid-ng?rev=1a309f9dc8ae2c5148d50bb1860e713278075df9#1a309f9dc8ae2c5148d50bb1860e713278075df9"
+source = "git+https://github.com/vthunder/browserid-ng?rev=1919117a25d0d211180e2c139580ea043753d213#1919117a25d0d211180e2c139580ea043753d213"
 dependencies = [
  "browserid-core",
  "dnssec-prover",
@@ -257,7 +257,7 @@ dependencies = [
 [[package]]
 name = "browserid-rp"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/browserid-ng?rev=1a309f9dc8ae2c5148d50bb1860e713278075df9#1a309f9dc8ae2c5148d50bb1860e713278075df9"
+source = "git+https://github.com/vthunder/browserid-ng?rev=1919117a25d0d211180e2c139580ea043753d213#1919117a25d0d211180e2c139580ea043753d213"
 dependencies = [
  "base64",
  "browserid-core",
@@ -274,7 +274,7 @@ dependencies = [
 [[package]]
 name = "browserid-verifier"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/browserid-ng?rev=1a309f9dc8ae2c5148d50bb1860e713278075df9#1a309f9dc8ae2c5148d50bb1860e713278075df9"
+source = "git+https://github.com/vthunder/browserid-ng?rev=1919117a25d0d211180e2c139580ea043753d213#1919117a25d0d211180e2c139580ea043753d213"
 dependencies = [
  "browserid-core",
  "browserid-dnssec",
@@ -2017,7 +2017,7 @@ checksum = "28d3b2b1366ec20994f1fd18c3c594f05c5dd4bc44d8bb0c1c632c8d6829481f"
 [[package]]
 name = "sbo-core"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/sbo?rev=7cf201db3d18604e9221ee3a6a7bc587873b2415#7cf201db3d18604e9221ee3a6a7bc587873b2415"
+source = "git+https://github.com/vthunder/sbo?rev=82e2b9e5498206175cef3a8f23b4596fc10fa3b8#82e2b9e5498206175cef3a8f23b4596fc10fa3b8"
 dependencies = [
  "base64",
  "browserid-core",
@@ -2040,7 +2040,7 @@ dependencies = [
 [[package]]
 name = "sbo-crypto"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/sbo?rev=7cf201db3d18604e9221ee3a6a7bc587873b2415#7cf201db3d18604e9221ee3a6a7bc587873b2415"
+source = "git+https://github.com/vthunder/sbo?rev=82e2b9e5498206175cef3a8f23b4596fc10fa3b8#82e2b9e5498206175cef3a8f23b4596fc10fa3b8"
 dependencies = [
  "hex",
  "serde",
@@ -2050,7 +2050,7 @@ dependencies = [
 [[package]]
 name = "sbo-types"
 version = "0.1.0"
-source = "git+https://github.com/vthunder/sbo?rev=7cf201db3d18604e9221ee3a6a7bc587873b2415#7cf201db3d18604e9221ee3a6a7bc587873b2415"
+source = "git+https://github.com/vthunder/sbo?rev=82e2b9e5498206175cef3a8f23b4596fc10fa3b8#82e2b9e5498206175cef3a8f23b4596fc10fa3b8"
 dependencies = [
  "serde",
 ]
