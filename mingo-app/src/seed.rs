@@ -804,6 +804,24 @@ pub fn assemble_write(
     Ok(wire::serialize(&msg))
 }
 
+/// A signed `Delete` for one object. `assemble_write` only builds `Post`.
+pub fn signed_delete(key: &SigningKey, path: &str, id: &str) -> Vec<u8> {
+    let mut msg = Message {
+        action: Action::Delete,
+        path: Path::parse(path).expect("path"),
+        id: Id::new(id).expect("id"),
+        object_type: ObjectType::Object,
+        signing_key: key.public_key(),
+        signature: Signature::unsigned(),
+        content_type: None, content_hash: None, payload: None,
+        owner: None, creator: None, content_encoding: None, content_schema: None,
+        policy_ref: None, related: None, hlc: None, prev: None,
+        auth_cert: None, auth_evidence: None, auth_warrant: None, extra_headers: Vec::new(),
+    };
+    msg.sign(key);
+    wire::serialize(&msg)
+}
+
 /// Load a signing key from a file in either format used around here:
 /// the keyring export `mldsa44:<hex 32-byte seed>` (what
 /// `sbo key export` writes, e.g. `~/secure-backup/mingo-sys.key`) or the

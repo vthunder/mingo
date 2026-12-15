@@ -15,10 +15,15 @@
 //!
 //! 1. **Fetch** the live policy; never construct one.
 //! 2. **Append only.** Entries already present (by exact JSON equality) are
-//!    skipped, so re-running is a no-op rather than a duplicate.
-//! 3. **Prove preservation**: every pre-existing grant and restriction must
-//!    still be present, in order, and nothing outside `grants`/`restrictions`
-//!    may change — asserted by a hash of the rest of the policy.
+//!    skipped, so re-running is a no-op rather than a duplicate. The one
+//!    exception is an entry the layer names under `retire` by its exact JSON:
+//!    the way an application takes back a rule it outgrew (a wide grant stays
+//!    wide however many narrow ones are appended after it). An entry is
+//!    retired only if it matches exactly; one already gone is skipped.
+//! 3. **Prove preservation**: every pre-existing grant and restriction not
+//!    named under `retire` must still be present, in order, and nothing
+//!    outside `grants`/`restrictions` may change — asserted by a hash of the
+//!    rest of the policy.
 //! 4. **Dry-run by default**; `--execute` submits.
 //!
 //! The layer file is whatever the application's own tooling emits.
@@ -35,8 +40,9 @@ const ROOT_PATH: &str = "/sys/policies/";
 const ROOT_ID: &str = "root";
 
 pub struct AddPolicyLayerArgs {
-    /// JSON file with `{ "grants": [...], "restrictions": [...] }`. Both
-    /// optional; anything else in the file is rejected rather than ignored.
+    /// JSON file with `{ "grants": [...], "restrictions": [...], "retire":
+    /// { "grants": [...], "restrictions": [...] } }`. All optional; anything
+    /// else in the file is rejected rather than ignored.
     pub layer_file: String,
     pub daemon: String,
     /// Repo selector for the daemon (it follows several databases).
@@ -68,31 +74,60 @@ pub fn rest_hash(policy: &Value) -> String {
     format!("sha256:{}", hex::encode(ContentHash::sha256(&bytes).bytes))
 }
 
-/// Append the layer's entries to the policy's, skipping any already present.
-/// Returns the merged policy and what was actually added.
+/// The lists `key` keeps once the layer's `retire` entries are taken out.
+/// What the preservation proof compares the merged policy against.
+pub fn kept(policy: &Value, layer: &Value, key: &str) -> Vec<Value> {
+    let retire = layer.pointer(&format!("/retire/{key}")).and_then(Value::as_array).cloned().unwrap_or_default();
+    policy.get(key).and_then(Value::as_array).cloned().unwrap_or_default()
+        .into_iter().filter(|e| !retire.contains(e)).collect()
+}
+
+/// Take out the layer's `retire` entries, then append its entries, skipping
+/// any already present. Returns the merged policy and what changed.
 pub fn merge(policy: &Value, layer: &Value) -> Result<(Value, Vec<String>)> {
     for k in layer.as_object().ok_or_else(|| anyhow!("layer is not a JSON object"))?.keys() {
-        if k != "grants" && k != "restrictions" {
-            bail!("layer carries `{k}`; only `grants` and `restrictions` may be merged. \
+        if k != "grants" && k != "restrictions" && k != "retire" {
+            bail!("layer carries `{k}`; only `grants`, `restrictions` and `retire` may be merged. \
                    Roles, deny rules and anything else are mingo's own and must be edited deliberately.");
+        }
+    }
+    if let Some(r) = layer.get("retire") {
+        for k in r.as_object().ok_or_else(|| anyhow!("`retire` is not a JSON object"))?.keys() {
+            if k != "grants" && k != "restrictions" {
+                bail!("`retire` carries `{k}`; only `grants` and `restrictions` may be retired");
+            }
         }
     }
     let mut out = policy.clone();
     let obj = out.as_object_mut().ok_or_else(|| anyhow!("root policy is not a JSON object"))?;
-    let mut added = Vec::new();
+    let mut changed = Vec::new();
     for key in ["grants", "restrictions"] {
-        let Some(items) = layer.get(key).and_then(Value::as_array) else { continue };
+        let retire = layer.pointer(&format!("/retire/{key}")).and_then(Value::as_array).cloned().unwrap_or_default();
+        let items = layer.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+        if retire.iter().any(|r| items.contains(r)) {
+            bail!("the layer both adds and retires the same `{key}` entry");
+        }
+        if retire.is_empty() && items.is_empty() {
+            continue;
+        }
         let target = obj.entry(key).or_insert_with(|| Value::Array(vec![]));
         let target = target.as_array_mut().ok_or_else(|| anyhow!("policy `{key}` is not an array"))?;
+        target.retain(|e| {
+            let gone = retire.contains(e);
+            if gone {
+                changed.push(format!("- {key}: {}", serde_json::to_string(e).unwrap_or_default()));
+            }
+            !gone
+        });
         for item in items {
-            if target.iter().any(|e| e == item) {
+            if target.contains(&item) {
                 continue; // already installed — re-running must not duplicate
             }
-            added.push(format!("{key}: {}", serde_json::to_string(item).unwrap_or_default()));
-            target.push(item.clone());
+            changed.push(format!("+ {key}: {}", serde_json::to_string(&item).unwrap_or_default()));
+            target.push(item);
         }
     }
-    Ok((out, added))
+    Ok((out, changed))
 }
 
 fn expand_tilde(path: &str) -> String {
@@ -139,21 +174,22 @@ pub fn run(args: &AddPolicyLayerArgs) -> Result<()> {
     // outside grants/restrictions touched.
     let after_grants = merged.get("grants").and_then(Value::as_array).cloned().unwrap_or_default();
     let after_restrictions = merged.get("restrictions").and_then(Value::as_array).cloned().unwrap_or_default();
-    let prefix_ok = after_grants.starts_with(&before_grants) && after_restrictions.starts_with(&before_restrictions);
+    let prefix_ok = after_grants.starts_with(&kept(&policy, &layer, "grants"))
+        && after_restrictions.starts_with(&kept(&policy, &layer, "restrictions"));
     let rest_ok = rest_hash(&merged) == before_rest;
 
     println!("root policy on {} ({})", args.repo, args.daemon);
     println!("  grants       {} -> {}", before_grants.len(), after_grants.len());
     println!("  restrictions {} -> {}", before_restrictions.len(), after_restrictions.len());
     println!("  everything else unchanged: {}  ({before_rest})", if rest_ok { "yes" } else { "NO" });
-    println!("  prior entries preserved in order: {}", if prefix_ok { "yes" } else { "NO" });
+    println!("  prior entries not retired preserved in order: {}", if prefix_ok { "yes" } else { "NO" });
     if added.is_empty() {
-        println!("\nNothing to add — every entry in the layer is already installed.");
+        println!("\nNothing to change — the layer is already installed and its retired entries are gone.");
         return Ok(());
     }
-    println!("\nAdding {} entr{}:", added.len(), if added.len() == 1 { "y" } else { "ies" });
+    println!("\nChanging {} entr{}:", added.len(), if added.len() == 1 { "y" } else { "ies" });
     for a in &added {
-        println!("  + {a}");
+        println!("  {a}");
     }
     if !prefix_ok || !rest_ok {
         bail!("ABORT — the merge did not preserve the existing policy; refusing to submit");
@@ -193,4 +229,49 @@ pub fn run(args: &AddPolicyLayerArgs) -> Result<()> {
     println!("\nThe policy governs only once the daemon has SYNCED PAST the block carrying it.");
     println!("Until then the old policy still applies, and any probe reports a false failure.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn policy() -> Value {
+        json!({ "roles": { "admin": "x" }, "grants": [
+            { "to": "*", "can": ["create"], "on": "/sys/names/" },
+            { "to": "*", "can": ["create"], "on": "/agreements/**" },
+            { "to": "*", "can": ["post"], "on": "/providers/paymasters/$user/**" },
+        ], "restrictions": [] })
+    }
+
+    #[test]
+    fn retire_takes_out_only_the_exact_entry_and_keeps_the_rest_in_order() {
+        let narrow = json!({ "to": "*", "can": ["create"], "on": "/agreements/*/$user/**" });
+        let layer = json!({ "grants": [narrow.clone()],
+            "retire": { "grants": [{ "to": "*", "can": ["create"], "on": "/agreements/**" }] } });
+        let (out, changed) = merge(&policy(), &layer).unwrap();
+        let g = out["grants"].as_array().unwrap();
+        assert_eq!(g.len(), 3);
+        assert_eq!(g[0]["on"], "/sys/names/");
+        assert_eq!(g[1]["on"], "/providers/paymasters/$user/**");
+        assert_eq!(g[2], narrow);
+        assert_eq!(changed.len(), 2);
+        assert!(g.starts_with(&kept(&policy(), &layer, "grants")));
+        assert_eq!(rest_hash(&out), rest_hash(&policy()));
+        // Re-running is a no-op.
+        let (again, changed) = merge(&out, &layer).unwrap();
+        assert_eq!(again, out);
+        assert!(changed.is_empty());
+    }
+
+    #[test]
+    fn retire_matches_exactly_and_refuses_anything_but_grants_and_restrictions() {
+        let near_miss = json!({ "retire": { "grants": [{ "to": "*", "can": ["create", "update"], "on": "/agreements/**" }] } });
+        let (out, changed) = merge(&policy(), &near_miss).unwrap();
+        assert_eq!(out, policy());
+        assert!(changed.is_empty());
+        assert!(merge(&policy(), &json!({ "retire": { "roles": [] } })).is_err());
+        let both = json!({ "grants": [{ "on": "/a" }], "retire": { "grants": [{ "on": "/a" }] } });
+        assert!(merge(&policy(), &both).is_err());
+    }
 }

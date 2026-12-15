@@ -299,7 +299,7 @@ enum Commands {
     /// Append-only and idempotent: entries already present are skipped. DRY-RUN
     /// by default; pass --execute to submit.
     AddPolicyLayer {
-        /// JSON `{ "grants": [...], "restrictions": [...] }`.
+        /// JSON `{ "grants": [...], "restrictions": [...], "retire": { "grants": [...], "restrictions": [...] } }`.
         #[arg(long)]
         layer_file: String,
         #[arg(long, default_value = "https://da.sandmill.org")]
@@ -310,6 +310,23 @@ enum Commands {
         #[arg(long, default_value = "~/secure-backup/mingo-sys.key")]
         sys_key_file: String,
         /// Actually submit (default is a dry-run print).
+        #[arg(long)]
+        execute: bool,
+    },
+    /// The chain admin deletes one object (junk a looser policy let in).
+    /// Shows it first; DRY-RUN by default, --execute submits.
+    DeleteObject {
+        /// Container path, e.g. `/agreements/agr_x/alice@x.test/`.
+        #[arg(long)]
+        path: String,
+        #[arg(long)]
+        id: String,
+        #[arg(long, default_value = "https://da.sandmill.org")]
+        daemon: String,
+        #[arg(long, default_value = "sbo+raw://avail:turing:506/")]
+        repo: String,
+        #[arg(long, default_value = "~/secure-backup/mingo-sys.key")]
+        sys_key_file: String,
         #[arg(long)]
         execute: bool,
     },
@@ -652,6 +669,11 @@ fn main() -> Result<()> {
         Commands::AddPolicyLayer { layer_file, daemon, repo, sys_key_file, execute } => {
             mingo_app::add_policy_layer::run(&mingo_app::add_policy_layer::AddPolicyLayerArgs {
                 layer_file, daemon, repo, sys_key_file, execute,
+            })?;
+        }
+        Commands::DeleteObject { path, id, daemon, repo, sys_key_file, execute } => {
+            mingo_app::delete_object::run(&mingo_app::delete_object::DeleteObjectArgs {
+                path, id, daemon, repo, sys_key_file, execute,
             })?;
         }
         Commands::SetRootAdmin {

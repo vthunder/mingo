@@ -22,32 +22,12 @@
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
-use sbo_core::crypto::{SigningKey, Signature};
-use sbo_core::message::{Action, Id, Message, ObjectType, Path};
-use sbo_core::wire;
+
+
+
 
 use crate::genesis::{community, community_policy_open, community_policy};
-use crate::seed::load_signing_key_file;
-
-/// A signed `Delete` for one object. `signed_object` only builds `Post`, and a
-/// community that was created policy-first has to be cleared before it can be
-/// written correctly (see the ordering note below).
-fn signed_delete(key: &SigningKey, path: &str, id: &str) -> Vec<u8> {
-    let mut msg = Message {
-        action: Action::Delete,
-        path: Path::parse(path).expect("path"),
-        id: Id::new(id).expect("id"),
-        object_type: ObjectType::Object,
-        signing_key: key.public_key(),
-        signature: Signature::unsigned(),
-        content_type: None, content_hash: None, payload: None,
-        owner: None, creator: None, content_encoding: None, content_schema: None,
-        policy_ref: None, related: None, hlc: None, prev: None,
-        auth_cert: None, auth_evidence: None, auth_warrant: None, extra_headers: Vec::new(),
-    };
-    msg.sign(key);
-    wire::serialize(&msg)
-}
+use crate::seed::{load_signing_key_file, signed_delete};
 
 pub struct CreateCommunityArgs {
     pub id: String,

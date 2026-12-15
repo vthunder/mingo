@@ -15,6 +15,7 @@
 
 pub mod add_policy_layer;
 pub mod create_community;
+pub mod delete_object;
 pub mod appoint;
 pub mod community;
 pub mod device_login;
