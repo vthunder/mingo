@@ -36,7 +36,7 @@ WORKDIR /src
 
 # Planner: clone the pinned source and distill the dependency graph to recipe.json.
 FROM chef AS planner
-ARG SBO_REV=82e2b9e5498206175cef3a8f23b4596fc10fa3b8
+ARG SBO_REV=13dac18b1a676f43faa0562d705bcb3ea291fd55
 # vendor/ always exists (empty for an sbo rev without one) so the build stage
 # can copy it unconditionally; see the cook step below.
 RUN git clone https://github.com/vthunder/sbo . \
