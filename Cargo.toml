@@ -30,4 +30,4 @@ clap = { version = "4", features = ["derive"] }
 # The application-agnostic SBO reference implementation lives in vthunder/sbo.
 # Pinned git dependency (bump the rev to adopt SBO changes); mingo's forum layer
 # (mingo-app) builds on top of it.
-sbo-core = { git = "https://github.com/vthunder/sbo", rev = "90582eba9f037b9953e8b1e35dda4a79819e0e44", default-features = false }
+sbo-core = { git = "https://github.com/vthunder/sbo", rev = "b9f453f55aa495fdd159091a1644f6ce2829e3ba", default-features = false }
